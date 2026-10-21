@@ -236,7 +236,7 @@ function resetLoginAttempts(ip) {
 }
 
 // GitHub & Cloud Persistence Configuration
-const GITHUB_REPO = process.env.GITHUB_REPO || 'Codewithjeel/MinimalKicks';
+const GITHUB_REPO = process.env.GITHUB_REPO || 'minimalkicks/MinimalKicks';
 const GITHUB_BRANCH = process.env.GITHUB_BRANCH || 'main';
 
 function getGitHubToken() {
