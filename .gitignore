@@ -2,4 +2,5 @@ node_modules/
 .env
 data/.server_secret
 *.log
+*.bat
 
