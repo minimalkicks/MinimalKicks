@@ -19,7 +19,7 @@
     <link href="https://api.fontshare.com/v2/css?f[]=satoshi@300,400,500,700,900&f[]=clash-display@400,500,600,700&display=swap" rel="stylesheet">
 
     <!-- Stylesheet -->
-    <link rel="stylesheet" href="css/style.css?v=2.2">
+    <link rel="stylesheet" href="css/style.css?v=2.5">
     <link rel="canonical" href="https://minimalkicks.netlify.app/">
 
     <link rel="icon" type="image/x-icon" href="favicon.ico">
@@ -92,7 +92,7 @@
     <!-- Header -->
     <header class="site-header">
         <div class="container nav-wrap">
-            <a class="brand" href="javascript:void(0)" id="secretAdminTrigger" aria-label="MinimalKicks home" title="MinimalKicks">
+            <a class="brand" href="#top" aria-label="MinimalKicks home" title="MinimalKicks">
                 <span class="brand-text"><strong>MinimalKicks</strong></span>
             </a>
 
@@ -128,7 +128,7 @@
                 </button>
 
                 <!-- WhatsApp Bag Button in Header -->
-                <button class="admin-key-btn" onclick="openOrderBagDrawer()" title="View WhatsApp Order Bag" aria-label="Order Bag" style="position:relative;">
+                <button class="icon-btn" onclick="openOrderBagDrawer()" title="View WhatsApp Order Bag" aria-label="Order Bag" style="position:relative;">
                     <i class="fa-solid fa-bag-shopping" style="font-size:14px;"></i>
                     <span id="navBagBadge" style="display:none; position:absolute; top:-3px; right:-3px; background:var(--color-primary); color:#0a0a0f; font-size:10px; font-weight:800; width:16px; height:16px; border-radius:50%; align-items:center; justify-content:center;">0</span>
                 </button>
@@ -522,10 +522,23 @@
                         <p>Looking for a sneaker not listed here? Send us the photo directly on WhatsApp for stock check and dispatch details.</p>
                     </div>
                     <form class="signup" id="newsletterQueryForm">
-                        <input type="text" id="nq_name" placeholder="Your name" required>
-                        <input type="tel" id="nq_phone" placeholder="WhatsApp number" required>
-                        <input type="text" id="nq_message" placeholder="Which sneaker are you looking for?" required>
-                        <button class="btn btn-whatsapp" type="submit">Ask on WhatsApp</button>
+                        <input type="text" id="nq_name" placeholder="Your name" maxlength="80" required>
+                        <input type="tel" id="nq_phone" placeholder="WhatsApp number" maxlength="20" required>
+                        <input type="text" id="nq_message" placeholder="Which sneaker are you looking for?" maxlength="500" required>
+                        <input type="text" id="nq_website" name="website" class="inquiry-hp" tabindex="-1" autocomplete="off" aria-hidden="true">
+
+                        <div class="inquiry-captcha-row">
+                            <div class="inquiry-captcha-visual" title="Security Verification Code">
+                                <img id="nq_captcha_img" class="inquiry-captcha-img" src="" alt="Security CAPTCHA">
+                                <canvas id="nq_captcha_canvas" width="170" height="52" style="display:none; border-radius:12px;"></canvas>
+                                <button type="button" id="nq_captcha_refresh" class="inquiry-captcha-refresh" title="Refresh Security Code" aria-label="Refresh Security Code">
+                                    <i class="fa-solid fa-rotate"></i>
+                                </button>
+                            </div>
+                            <input type="text" id="nq_captcha_input" class="inquiry-captcha-input" placeholder="Enter security code" maxlength="8" autocomplete="off" required>
+                            <button class="btn btn-whatsapp" id="nq_submit_btn" type="submit">Ask on WhatsApp</button>
+                        </div>
+                        <div id="nq_captcha_status" class="inquiry-captcha-status" aria-live="polite"></div>
                     </form>
                 </div>
             </div>
@@ -731,7 +744,7 @@
                         <span style="font-weight:700;">Click or Drag &amp; Drop 4–5 Sneaker Photos Here</span>
                         <small>Side Angle, Sole, Back, Top-Down • First photo becomes card cover</small>
                     </div>
-                    <input type="file" id="photoFileInput" accept="image/*" multiple style="display:none">
+                    <input type="file" id="photoFileInput" accept="image/png,image/jpeg,image/webp,image/gif" multiple style="display:none">
                     <div id="stagedImagesPreview" class="staged-images-preview"></div>
                 </div>
 
@@ -772,9 +785,12 @@
             </div>
             <div class="form-group" style="margin-top:12px; padding-top:12px; border-top:1px solid var(--color-divider);">
                 <label>Change Admin PIN</label>
-                <div style="display:flex; gap:8px;">
-                    <input type="password" id="newPinInput" placeholder="New PIN (min 4 chars)" class="modal-input">
-                    <button class="btn btn-secondary btn-sm" onclick="handleChangePin()" style="white-space:nowrap;">Update PIN</button>
+                <div style="display:flex; flex-direction:column; gap:8px;">
+                    <input type="password" id="currentPinInput" placeholder="Current Admin PIN" class="modal-input">
+                    <div style="display:flex; gap:8px;">
+                        <input type="password" id="newPinInput" placeholder="New PIN (min 8 chars)" class="modal-input">
+                        <button class="btn btn-secondary btn-sm" onclick="handleChangePin()" style="white-space:nowrap;">Update PIN</button>
+                    </div>
                 </div>
             </div>
             <div class="form-group" style="margin-top:14px; padding-top:14px; border-top:1px solid var(--color-divider);">
@@ -798,8 +814,8 @@
     </div>
 
     <!-- Scripts (Catalog Fallback for offline file:// + APIs + Main App) -->
-    <script src="data/catalog-fallback.js?v=2.4"></script>
-    <script src="js/products.js?v=2.4"></script>
-    <script src="js/app.js?v=2.4"></script>
+    <script src="data/catalog-fallback.js?v=2.5"></script>
+    <script src="js/products.js?v=2.5"></script>
+    <script src="js/app.js?v=2.5"></script>
 </body>
 </html>

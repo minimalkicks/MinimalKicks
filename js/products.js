@@ -42,8 +42,7 @@ const STANDARD_SIZES = [
 
 function getAuthHeaders() {
   const token = (typeof window.getAdminToken === 'function' ? window.getAdminToken() : '') ||
-                sessionStorage.getItem('mk_admin_token') ||
-                localStorage.getItem('mk_admin_token') || '';
+                sessionStorage.getItem('mk_admin_token') || '';
   const headers = { 'Content-Type': 'application/json' };
   if (token) headers['Authorization'] = `Bearer ${token}`;
   return headers;
@@ -202,7 +201,7 @@ const InventoryAPI = {
       }
     } catch (_) {}
 
-    if (!apiAvailable) {
+    if (!apiAvailable && !window.location.protocol.startsWith('http')) {
       try {
         const staticRes = await fetch('data/products.json', { cache: 'no-store' });
         if (staticRes.ok) {

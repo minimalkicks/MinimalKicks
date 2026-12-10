@@ -8,6 +8,45 @@
  * - Dual-Mode Support: Online Node.js Backend & Offline IndexedDB
  */
 
+function readSafeOrderBag() {
+  try {
+    const parsed = JSON.parse(localStorage.getItem('mk_whatsapp_bag') || '[]');
+    return Array.isArray(parsed) ? parsed : [];
+  } catch (_) {
+    return [];
+  }
+}
+
+function safeImgUrl(url) {
+  if (typeof url !== 'string') return 'MINIMAL.PNG';
+  const trimmed = url.trim();
+  if (!trimmed || trimmed === 'MINIMAL.PNG') return 'MINIMAL.PNG';
+  if (trimmed.startsWith('uploads/') && !trimmed.includes('..') && !/[<>"\0]/.test(trimmed)) {
+    return escAttr(trimmed);
+  }
+  if (/^data:image\/(png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=\s]+$/i.test(trimmed)) {
+    return trimmed;
+  }
+  try {
+    const u = new URL(trimmed);
+    if (u.protocol === 'https:' || u.protocol === 'http:') return escAttr(trimmed);
+  } catch (_) {}
+  return 'MINIMAL.PNG';
+}
+
+function safeExternalUrl(url, fallback = 'https://instagram.com/minimal_kicks') {
+  if (typeof url !== 'string') return fallback;
+  try {
+    const u = new URL(url.trim());
+    if (u.protocol === 'https:' || u.protocol === 'http:') return u.href;
+  } catch (_) {}
+  return fallback;
+}
+
+function escJsStr(str) {
+  return escAttr(String(str || '').replace(/\\/g, '\\\\').replace(/'/g, "\\'").replace(/\r|\n/g, ' '));
+}
+
 const state = {
   allProducts: [],
   filteredProducts: [],
@@ -21,27 +60,34 @@ const state = {
   activeCardImageIdx: {},   // { [productId]: 0 }
   hoverTimers: {},
   touchStartX: {},
-  orderBag: JSON.parse(localStorage.getItem('mk_whatsapp_bag') || '[]'),
+  orderBag: readSafeOrderBag(),
   isAdmin: false,
-  adminToken: sessionStorage.getItem('mk_admin_token') || localStorage.getItem('mk_admin_token') || null,
-  whatsappNumber: localStorage.getItem('mk_whatsapp_number') || '917779012100',
-  instagramUrl: localStorage.getItem('mk_instagram_url') || 'https://instagram.com/minimal_kicks',
+  adminToken: sessionStorage.getItem('mk_admin_token') || null,
+  whatsappNumber: /^\d{7,15}$/.test(localStorage.getItem('mk_whatsapp_number') || '')
+    ? localStorage.getItem('mk_whatsapp_number')
+    : '917779012100',
+  instagramUrl: safeExternalUrl(localStorage.getItem('mk_instagram_url') || ''),
   stagedUploadImages: [],
   editingProductId: null,
   modalProduct: null,
   modalImageIndex: 0,
-  stagedSizes: ['UK 7', 'UK 8', 'UK 9', 'UK 10', 'UK 11']
+  stagedSizes: ['UK 7', 'UK 8', 'UK 9', 'UK 10', 'UK 11'],
+  captchaToken: '',
+  offlineCaptchaCode: ''
 };
 
 // Global helper for API requests
-window.getAdminToken = () => state.adminToken || sessionStorage.getItem('mk_admin_token') || localStorage.getItem('mk_admin_token') || '';
+window.getAdminToken = () => state.adminToken || sessionStorage.getItem('mk_admin_token') || '';
 
 /* =========================================================
    INITIALIZATION
    ========================================================= */
 document.addEventListener('DOMContentLoaded', async () => {
-  // Security Cleanup: permanently purge any old plain text PIN from browser storage
+  // Security Cleanup: purge legacy persistent storage keys
   localStorage.removeItem('mk_admin_pin');
+  localStorage.removeItem('mk_admin_token');
+  localStorage.removeItem('mk_admin_unlocked');
+  sessionStorage.removeItem('mk_admin_unlocked');
 
   // Verify existing admin session token with server
   const storedToken = window.getAdminToken();
@@ -55,9 +101,6 @@ document.addEventListener('DOMContentLoaded', async () => {
         state.adminToken = storedToken;
       } else {
         sessionStorage.removeItem('mk_admin_token');
-        localStorage.removeItem('mk_admin_token');
-        sessionStorage.removeItem('mk_admin_unlocked');
-        localStorage.removeItem('mk_admin_unlocked');
         state.isAdmin = false;
         state.adminToken = null;
       }
@@ -78,7 +121,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   initMobileMenu();
   updateAdminUI();
   updateOrderBagUI();
-  initSecretAdminTriggers();
+  initSecureAdminPortalCheck();
   initLiveAutoSync();
 });
 
@@ -91,13 +134,13 @@ async function loadStoreSettings() {
       const res = await fetch('/api/settings', { cache: 'no-store' });
       if (res.ok) {
         const data = await res.json();
-        if (data.whatsappNumber) {
-          state.whatsappNumber = data.whatsappNumber;
-          localStorage.setItem('mk_whatsapp_number', data.whatsappNumber);
+        if (data.whatsappNumber && /^\d{7,15}$/.test(String(data.whatsappNumber))) {
+          state.whatsappNumber = String(data.whatsappNumber);
+          localStorage.setItem('mk_whatsapp_number', state.whatsappNumber);
         }
         if (data.instagramUrl) {
-          state.instagramUrl = data.instagramUrl;
-          localStorage.setItem('mk_instagram_url', data.instagramUrl);
+          state.instagramUrl = safeExternalUrl(data.instagramUrl);
+          localStorage.setItem('mk_instagram_url', state.instagramUrl);
         }
       }
     } catch (_) {}
@@ -106,8 +149,8 @@ async function loadStoreSettings() {
 }
 
 function updateStorefrontLinks() {
-  const wa = state.whatsappNumber || '917779012100';
-  const ig = state.instagramUrl || 'https://instagram.com/minimal_kicks';
+  const wa = /^\d{7,15}$/.test(String(state.whatsappNumber || '')) ? state.whatsappNumber : '917779012100';
+  const ig = safeExternalUrl(state.instagramUrl);
 
   const headerBtn = document.getElementById('headerWhatsappBtn');
   if (headerBtn) headerBtn.href = `https://wa.me/${wa}?text=Hi%20MinimalKicks%2C%20I%20want%20to%20order%20shoes.`;
@@ -463,7 +506,7 @@ function updateSearchDropdown() {
       item.classList.add('search-item');
       item.innerHTML = `
         <div class="search-item-inner">
-          <img src="${(shoe.images && shoe.images[0]) || 'MINIMAL.PNG'}" class="search-item-thumb" alt="${escAttr(shoe.name)}">
+          <img src="${safeImgUrl(shoe.images && shoe.images[0])}" class="search-item-thumb" alt="${escAttr(shoe.name)}">
           <div class="search-item-info">
             <div class="search-item-name">${escHtml(shoe.name || shoe.title || '')}</div>
             <div class="search-item-sub">${escHtml(shoe.brand || '')} • ₹${Number(shoe.price || 0).toLocaleString('en-IN')}</div>
@@ -676,10 +719,13 @@ function buildProductCard(shoe) {
   const sizes = Array.isArray(shoe.sizes) && shoe.sizes.length > 0 ? shoe.sizes : defaultSizes;
   const selectedSize = state.selectedSizes[shoe.id] || sizes[0] || 'UK 8';
 
+  const safeIdAttr = escAttr(shoe.id);
+  const safeIdJs = escJsStr(shoe.id);
+
   // Multi-photo slider items
   const sliderItemsHtml = images.map((img, i) => `
     <div class="card-slider-item">
-      <img src="${img}" alt="${escAttr(name)} Angle ${i + 1}" loading="${i === 0 ? 'eager' : 'lazy'}" decoding="async" onload="detectAndMatchImageBg(this)">
+      <img src="${safeImgUrl(img)}" alt="${escAttr(name)} Angle ${i + 1}" loading="${i === 0 ? 'eager' : 'lazy'}" decoding="async" onload="detectAndMatchImageBg(this)">
     </div>
   `).join('');
 
@@ -687,39 +733,39 @@ function buildProductCard(shoe) {
   const dotsHtml = totalImgs > 1 ? `
     <div class="card-slider-dots">
       ${images.map((_, i) => `
-        <button class="card-dot ${i === currentIdx ? 'active' : ''}" onclick="goToCardImage(event,'${shoe.id}',${i})" title="View photo ${i + 1}"></button>
+        <button class="card-dot ${i === currentIdx ? 'active' : ''}" onclick="goToCardImage(event,'${safeIdJs}',${i})" title="View photo ${i + 1}"></button>
       `).join('')}
     </div>
   ` : '';
 
   // Arrows
   const arrowsHtml = totalImgs > 1 ? `
-    <button class="card-slider-arrow card-slider-arrow-prev" onclick="stepCardImage(event,'${shoe.id}',-1)" title="Previous photo">‹</button>
-    <button class="card-slider-arrow card-slider-arrow-next" onclick="stepCardImage(event,'${shoe.id}',1)" title="Next photo">›</button>
+    <button class="card-slider-arrow card-slider-arrow-prev" onclick="stepCardImage(event,'${safeIdJs}',-1)" title="Previous photo">‹</button>
+    <button class="card-slider-arrow card-slider-arrow-next" onclick="stepCardImage(event,'${safeIdJs}',1)" title="Next photo">›</button>
   ` : '';
 
   // Photo counter badge
   const counterHtml = totalImgs > 1 ? `
-    <span class="card-photo-counter" id="photo-counter-${shoe.id}">
+    <span class="card-photo-counter" id="photo-counter-${safeIdAttr}">
       <i class="fa-solid fa-camera"></i> ${currentIdx + 1}/${totalImgs}
     </span>
   ` : '';
 
   // Compact size pills
   const sizePillsHtml = sizes.map(sz => `
-    <button class="size-pill ${selectedSize === sz ? 'active' : ''}" data-size="${escAttr(sz)}" onclick="selectCardSize(event,'${shoe.id}','${escAttr(sz)}')">
+    <button class="size-pill ${selectedSize === sz ? 'active' : ''}" data-size="${escAttr(sz)}" onclick="selectCardSize(event,'${safeIdJs}','${escJsStr(sz)}')">
       ${escHtml(sz)}
     </button>
   `).join('');
 
   return `
-    <article class="product-card" data-shoe-id="${shoe.id}" data-brand="${escAttr(brand)}" data-girls="${isGirls ? '1' : '0'}">
+    <article class="product-card" data-shoe-id="${safeIdAttr}" data-brand="${escAttr(brand)}" data-girls="${isGirls ? '1' : '0'}">
       ${state.isAdmin ? `
         <div class="admin-card-actions">
-          <button class="admin-card-btn edit-btn" onclick="openEditProductModal(event,'${shoe.id}')" title="Edit Sneaker & Photos">
+          <button class="admin-card-btn edit-btn" onclick="openEditProductModal(event,'${safeIdJs}')" title="Edit Sneaker & Photos">
             <i class="fa-solid fa-pen"></i>
           </button>
-          <button class="admin-card-btn delete-btn" onclick="handleDeleteProduct(event,'${shoe.id}')" title="Delete Sneaker">
+          <button class="admin-card-btn delete-btn" onclick="handleDeleteProduct(event,'${safeIdJs}')" title="Delete Sneaker">
             <i class="fa-solid fa-trash-can"></i>
           </button>
         </div>
@@ -733,13 +779,13 @@ function buildProductCard(shoe) {
 
       <!-- Sneaker Studio Stage (Multi-photo slider) -->
       <div class="product-img-stage"
-        onmouseenter="handleCardMouseEnter('${shoe.id}')"
-        onmouseleave="handleCardMouseLeave('${shoe.id}')"
-        ontouchstart="handleCardTouchStart(event,'${shoe.id}')"
-        ontouchend="handleCardTouchEnd(event,'${shoe.id}')"
-        onclick="openProductModal('${shoe.id}')">
+        onmouseenter="handleCardMouseEnter('${safeIdJs}')"
+        onmouseleave="handleCardMouseLeave('${safeIdJs}')"
+        ontouchstart="handleCardTouchStart(event,'${safeIdJs}')"
+        ontouchend="handleCardTouchEnd(event,'${safeIdJs}')"
+        onclick="openProductModal('${safeIdJs}')">
         
-        <div class="card-slider-track" id="slider-track-${shoe.id}" style="transform:translateX(-${currentIdx * 100}%);">
+        <div class="card-slider-track" id="slider-track-${safeIdAttr}" style="transform:translateX(-${currentIdx * 100}%);">
           ${sliderItemsHtml}
         </div>
 
@@ -749,7 +795,7 @@ function buildProductCard(shoe) {
       </div>
 
       <!-- Sneaker Title -->
-      <h3 class="card-title" title="${escAttr(name)}" onclick="openProductModal('${shoe.id}')" style="cursor:pointer;">${escHtml(name)}</h3>
+      <h3 class="card-title" title="${escAttr(name)}" onclick="openProductModal('${safeIdJs}')" style="cursor:pointer;">${escHtml(name)}</h3>
 
       <!-- Price -->
       <div class="product-price-row">
@@ -761,17 +807,17 @@ function buildProductCard(shoe) {
         <div class="sizes-header">
           <span>Select UK Size:</span>
         </div>
-        <div class="sizes-scroll-row" id="sizes-row-${shoe.id}">
+        <div class="sizes-scroll-row" id="sizes-row-${safeIdAttr}">
           ${sizePillsHtml}
         </div>
       </div>
 
       <!-- Action Buttons: WhatsApp Order + Add to Multi-Pair Bag -->
       <div class="product-actions-bar">
-        <button class="order-btn" onclick="handleOrderNow(event,'${shoe.id}')">
+        <button class="order-btn" onclick="handleOrderNow(event,'${safeIdJs}')">
           <i class="fa-brands fa-whatsapp" style="font-size:15px;"></i> Order on WhatsApp
         </button>
-        <button class="btn-add-bag" onclick="handleAddToBag(event,'${shoe.id}')" title="Add to WhatsApp Order Bag">
+        <button class="btn-add-bag" onclick="handleAddToBag(event,'${safeIdJs}')" title="Add to WhatsApp Order Bag">
           <i class="fa-solid fa-bag-shopping" style="font-size:14px;"></i>
         </button>
       </div>
@@ -966,17 +1012,19 @@ function updateOrderBagUI() {
 
   let totalAmount = 0;
   listEl.innerHTML = state.orderBag.map((item, idx) => {
-    const itemTotal = item.price * (item.quantity || 1);
+    const itemPrice = Number(item.price) || 0;
+    const itemQty = Number(item.quantity) || 1;
+    const itemTotal = itemPrice * itemQty;
     totalAmount += itemTotal;
     return `
       <div class="bag-item-card">
-        <img src="${item.image}" alt="${escAttr(item.name)}" class="bag-item-img">
+        <img src="${safeImgUrl(item.image)}" alt="${escAttr(item.name)}" class="bag-item-img">
         <div class="bag-item-info">
           <div class="bag-item-name">${escHtml(item.name)}</div>
           <div class="bag-item-meta">${escHtml(item.brand)} • Size: <strong>${escHtml(item.size)}</strong></div>
-          <div class="bag-item-price">₹${item.price.toLocaleString('en-IN')} ${item.quantity > 1 ? `× ${item.quantity}` : ''}</div>
+          <div class="bag-item-price">₹${itemPrice.toLocaleString('en-IN')} ${itemQty > 1 ? `× ${itemQty}` : ''}</div>
         </div>
-        <button class="bag-item-remove" onclick="removeBagItem(${idx})" title="Remove">✕</button>
+        <button class="bag-item-remove" onclick="removeBagItem(${Number(idx)})" title="Remove">✕</button>
       </div>
     `;
   }).join('');
@@ -1066,9 +1114,10 @@ function renderProductModal() {
   const modalContent = document.getElementById('modalContent');
   if (!modalContent) return;
 
+  const safeModalIdJs = escJsStr(shoe.id);
   modalContent.innerHTML = `
     <div class="modal-image-area" id="modalImageArea" style="background:#ffffff; border-radius:18px; padding:20px; display:flex; align-items:center; justify-content:center; transition:background-color 0.35s ease;">
-      <img src="${images[idx]}" alt="${escAttr(name)}" id="modalMainImg" decoding="async" onload="detectAndMatchImageBg(this)" style="max-height:90%; max-width:90%; object-fit:contain; mix-blend-mode:multiply; filter:none;">
+      <img src="${safeImgUrl(images[idx])}" alt="${escAttr(name)}" id="modalMainImg" decoding="async" onload="detectAndMatchImageBg(this)" style="max-height:90%; max-width:90%; object-fit:contain; mix-blend-mode:multiply; filter:none;">
       ${total > 1 ? `
         <button class="modal-arrow modal-arrow-left" onclick="stepModalImage(-1)">‹</button>
         <button class="modal-arrow modal-arrow-right" onclick="stepModalImage(1)">›</button>
@@ -1095,15 +1144,15 @@ function renderProductModal() {
           <span style="font-size:11px; font-weight:700; text-transform:uppercase; color:var(--color-text-muted);">Select UK Size:</span>
         </div>
         <div class="modal-sizes">
-          ${sizes.map(sz => `<span class="size-chip ${selectedSize === sz ? 'active' : ''}" data-size="${escAttr(sz)}" onclick="selectModalSize('${shoe.id}','${escAttr(sz)}')">${escHtml(sz)}</span>`).join('')}
+          ${sizes.map(sz => `<span class="size-chip ${selectedSize === sz ? 'active' : ''}" data-size="${escAttr(sz)}" onclick="selectModalSize('${safeModalIdJs}','${escJsStr(sz)}')">${escHtml(sz)}</span>`).join('')}
         </div>
       </div>
 
       <div style="display:flex; gap:10px; margin-top:12px; flex-wrap:wrap;">
-        <button class="btn btn-whatsapp" onclick="handleOrderNowModal('${shoe.id}')" style="flex:1; justify-content:center;">
+        <button class="btn btn-whatsapp" onclick="handleOrderNowModal('${safeModalIdJs}')" style="flex:1; justify-content:center;">
           <i class="fa-brands fa-whatsapp" style="font-size:16px;"></i> Order on WhatsApp
         </button>
-        <button class="btn btn-secondary" onclick="handleAddToBag(event,'${shoe.id}')" style="display:inline-flex; align-items:center; gap:6px;">
+        <button class="btn btn-secondary" onclick="handleAddToBag(event,'${safeModalIdJs}')" style="display:inline-flex; align-items:center; gap:6px;">
           <i class="fa-solid fa-bag-shopping"></i> Add to Bag
         </button>
       </div>
@@ -1120,7 +1169,7 @@ function renderProductModal() {
   if (thumbStrip) {
     if (images.length > 1) {
       thumbStrip.innerHTML = images.map((img, i) => `
-        <img src="${img}" alt="${escAttr(name)} ${i + 1}" class="modal-thumb ${i === idx ? 'active' : ''}" onclick="goToModalImage(${i})" loading="lazy">
+        <img src="${safeImgUrl(img)}" alt="${escAttr(name)} ${i + 1}" class="modal-thumb ${i === idx ? 'active' : ''}" onclick="goToModalImage(${i})" loading="lazy">
       `).join('');
       thumbStrip.style.display = 'flex';
     } else {
@@ -1227,12 +1276,6 @@ function updateAdminUI() {
     }
   }
 
-  const keyBtn = document.querySelector('.admin-key-btn');
-  if (keyBtn) {
-    keyBtn.classList.toggle('admin-active', !!state.isAdmin);
-    keyBtn.title = state.isAdmin ? 'Admin Mode Active (Click to Logout)' : 'Admin Portal Login';
-  }
-
   const statsEl = document.getElementById('adminBarStats');
   if (statsEl) {
     const totalCount = (state.allProducts || []).length;
@@ -1299,17 +1342,19 @@ async function handleAdminLogin() {
         success = true;
         state.isAdmin = true;
         state.adminToken = data.token;
+        // Session-only token (never persisted in localStorage across browser restarts)
         sessionStorage.setItem('mk_admin_token', data.token);
-        localStorage.setItem('mk_admin_token', data.token);
-        sessionStorage.setItem('mk_admin_unlocked', 'true');
-        localStorage.setItem('mk_admin_unlocked', 'true');
-        localStorage.removeItem('mk_admin_pin'); // Purge any plain text PIN
+        localStorage.removeItem('mk_admin_token');
+        localStorage.removeItem('mk_admin_unlocked');
+        localStorage.removeItem('mk_admin_pin');
       } else {
         serverMessage = data.error || serverMessage;
       }
     } catch (err) {
       serverMessage = 'Connection error: ' + err.message;
     }
+  } else {
+    serverMessage = 'Admin login requires running the MinimalKicks server.';
   }
 
   if (success) {
@@ -1328,7 +1373,17 @@ async function handleAdminLogin() {
   }
 }
 
-function handleAdminLogout() {
+async function handleAdminLogout(silent = false) {
+  const oldToken = window.getAdminToken();
+  if (oldToken && window.location.protocol.startsWith('http')) {
+    try {
+      await fetch('/api/admin/logout', {
+        method: 'POST',
+        headers: { 'Authorization': `Bearer ${oldToken}` }
+      });
+    } catch (_) {}
+  }
+
   state.isAdmin = false;
   state.adminToken = null;
   sessionStorage.removeItem('mk_admin_token');
@@ -1338,7 +1393,9 @@ function handleAdminLogout() {
   localStorage.removeItem('mk_admin_pin');
   updateAdminUI();
   renderProductGrid();
-  showToast('Logged out of Admin Mode. Customer view active.', 'success');
+  if (!silent) {
+    showToast('Logged out & session revoked securely. Customer view active.', 'success');
+  }
 }
 
 /* =========================================================
@@ -1488,16 +1545,9 @@ function initPhotoDropzone() {
  */
 function optimizeShoeImage(file, maxDimension = 1200, quality = 0.85) {
   return new Promise((resolve) => {
-    if (!file || !file.type.startsWith('image/')) {
+    const allowedTypes = new Set(['image/png', 'image/jpeg', 'image/jpg', 'image/webp', 'image/gif']);
+    if (!file || !allowedTypes.has((file.type || '').toLowerCase())) {
       resolve(null);
-      return;
-    }
-    // Pass SVGs directly without rasterizing
-    if (file.type === 'image/svg+xml') {
-      const reader = new FileReader();
-      reader.onload = (e) => resolve(e.target.result);
-      reader.onerror = () => resolve(null);
-      reader.readAsDataURL(file);
       return;
     }
 
@@ -1591,10 +1641,10 @@ function renderStagedImages() {
   }
   preview.innerHTML = state.stagedUploadImages.map((img, i) => `
     <div class="staged-img-wrap">
-      <img src="${img}" alt="Photo ${i + 1}">
+      <img src="${safeImgUrl(img)}" alt="Photo ${i + 1}">
       <span class="staged-img-slot">${PHOTO_SLOT_LABELS[i] || `Photo ${i + 1}`}</span>
-      <button class="remove-staged-img" onclick="removeStagedImage(${i})" title="Remove photo">&times;</button>
-      ${i === 0 ? '<span class="cover-badge">COVER</span>' : `<button class="make-cover-btn" onclick="makeStagedCover(${i})">Make Cover</button>`}
+      <button class="remove-staged-img" onclick="removeStagedImage(${Number(i)})" title="Remove photo">&times;</button>
+      ${i === 0 ? '<span class="cover-badge">COVER</span>' : `<button class="make-cover-btn" onclick="makeStagedCover(${Number(i)})">Make Cover</button>`}
     </div>
   `).join('');
 }
@@ -1770,7 +1820,7 @@ function renderBrandsModalList() {
     return `
       <div class="brand-list-item">
         <span><strong>${escHtml(b)}</strong> <small>(${count} ${count === 1 ? 'sneaker' : 'sneakers'})</small></span>
-        <button class="brand-delete-btn" onclick="handleDeleteBrand('${escAttr(b)}')" title="Remove Brand">&times;</button>
+        <button class="brand-delete-btn" onclick="handleDeleteBrand('${escJsStr(b)}')" title="Remove Brand">&times;</button>
       </div>
     `;
   }).join('') || '<p class="no-brands-msg">No custom brands added yet.</p>';
@@ -1895,9 +1945,15 @@ async function triggerManualSync() {
 }
 
 async function handleChangePin() {
+  const currentPin = (document.getElementById('currentPinInput')?.value || '').trim();
   const newPin = (document.getElementById('newPinInput')?.value || '').trim();
-  if (!newPin || newPin.length < 4) {
-    showToast('PIN must be at least 4 characters long.', 'error');
+
+  if (!currentPin) {
+    showToast('Please enter your current Admin PIN first.', 'error');
+    return;
+  }
+  if (!newPin || newPin.length < 8) {
+    showToast('New PIN/Password must be at least 8 characters long.', 'error');
     return;
   }
 
@@ -1910,15 +1966,23 @@ async function handleChangePin() {
           'Content-Type': 'application/json',
           ...(token ? { 'Authorization': `Bearer ${token}` } : {})
         },
-        body: JSON.stringify({ newPin })
+        body: JSON.stringify({ currentPin, newPin })
       });
-      if (res.ok) {
-        localStorage.removeItem('mk_admin_pin'); // Ensure no plain text PIN is ever stored
-        showToast('Admin PIN updated and securely hashed! ✓', 'success');
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data.success) {
+        if (data.token) {
+          state.adminToken = data.token;
+          sessionStorage.setItem('mk_admin_token', data.token);
+        }
+        localStorage.removeItem('mk_admin_pin');
+        showToast('Admin PIN updated, salted & old sessions invalidated! ✓', 'success');
+        if (document.getElementById('currentPinInput')) document.getElementById('currentPinInput').value = '';
         if (document.getElementById('newPinInput')) document.getElementById('newPinInput').value = '';
       } else {
-        const errData = await res.json().catch(() => ({}));
-        showToast(errData.error || 'Failed to update PIN', 'error');
+        if (res.status === 401 && data.error && data.error.includes('session')) {
+          handleAdminLogout(true);
+        }
+        showToast(data.error || 'Failed to update PIN', 'error');
       }
     } catch (e) {
       showToast('Error updating PIN: ' + e.message, 'error');
@@ -1979,20 +2043,166 @@ function initReviewSlider() {
 }
 
 /* =========================================================
-   CONTACT / CUSTOM SNEAKER REQUEST FORM (WhatsApp)
+   CONTACT / CUSTOM SNEAKER REQUEST FORM (CAPTCHA PROTECTED)
    ========================================================= */
+function drawOfflineCaptcha() {
+  const canvas = document.getElementById('nq_captcha_canvas');
+  const imgEl = document.getElementById('nq_captcha_img');
+  if (!canvas) return;
+  if (imgEl) imgEl.style.display = 'none';
+  canvas.style.display = 'block';
+
+  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  let code = '';
+  for (let i = 0; i < 5; i++) code += chars[Math.floor(Math.random() * chars.length)];
+  state.offlineCaptchaCode = code;
+  state.captchaToken = '';
+
+  const ctx = canvas.getContext('2d');
+  ctx.fillStyle = '#111426';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+  for (let i = 0; i < 5; i++) {
+    ctx.strokeStyle = i % 2 === 0 ? 'rgba(167,139,250,0.45)' : 'rgba(104,180,232,0.45)';
+    ctx.beginPath();
+    ctx.moveTo(0, Math.random() * canvas.height);
+    ctx.lineTo(canvas.width, Math.random() * canvas.height);
+    ctx.stroke();
+  }
+
+  const palette = ['#a78bfa', '#68b4e8', '#6ee7b7', '#f472b6'];
+  for (let i = 0; i < code.length; i++) {
+    ctx.save();
+    ctx.font = 'bold 24px monospace';
+    ctx.fillStyle = palette[i % palette.length];
+    const x = 16 + i * 28;
+    const y = 34 + (Math.random() * 6 - 3);
+    ctx.translate(x, y);
+    ctx.rotate((Math.random() - 0.5) * 0.35);
+    ctx.fillText(code[i], 0, 0);
+    ctx.restore();
+  }
+}
+
+async function loadInquiryCaptcha() {
+  const imgEl = document.getElementById('nq_captcha_img');
+  const canvas = document.getElementById('nq_captcha_canvas');
+  const statusEl = document.getElementById('nq_captcha_status');
+  if (statusEl) {
+    statusEl.textContent = '';
+    statusEl.className = 'inquiry-captcha-status';
+  }
+
+  if (!window.location.protocol.startsWith('http')) {
+    drawOfflineCaptcha();
+    return;
+  }
+
+  try {
+    const res = await fetch('/api/captcha', { cache: 'no-store' });
+    if (res.ok) {
+      const data = await res.json();
+      if (data.token && data.image && imgEl) {
+        state.captchaToken = data.token;
+        state.offlineCaptchaCode = '';
+        if (canvas) canvas.style.display = 'none';
+        imgEl.style.display = 'block';
+        imgEl.src = data.image;
+        return;
+      }
+    }
+  } catch (_) {}
+
+  drawOfflineCaptcha();
+}
+
 function initQueryForm() {
   const form = document.getElementById('newsletterQueryForm');
+  const refreshBtn = document.getElementById('nq_captcha_refresh');
   if (!form) return;
-  form.addEventListener('submit', e => {
+
+  loadInquiryCaptcha();
+  if (refreshBtn) {
+    refreshBtn.addEventListener('click', () => {
+      const inp = document.getElementById('nq_captcha_input');
+      if (inp) inp.value = '';
+      loadInquiryCaptcha();
+    });
+  }
+
+  form.addEventListener('submit', async e => {
     e.preventDefault();
-    const name = document.getElementById('nq_name')?.value || '';
-    const phone = document.getElementById('nq_phone')?.value || '';
-    const message = document.getElementById('nq_message')?.value || '';
-    if (!name || !phone || !message) { showToast('Please fill all fields', 'warning'); return; }
+    const name = (document.getElementById('nq_name')?.value || '').trim();
+    const phone = (document.getElementById('nq_phone')?.value || '').trim();
+    const message = (document.getElementById('nq_message')?.value || '').trim();
+    const website = (document.getElementById('nq_website')?.value || '').trim();
+    const captchaAnswer = (document.getElementById('nq_captcha_input')?.value || '').trim();
+    const statusEl = document.getElementById('nq_captcha_status');
+    const submitBtn = document.getElementById('nq_submit_btn');
+
+    const setStatus = (msg, type) => {
+      if (statusEl) {
+        statusEl.textContent = msg;
+        statusEl.className = `inquiry-captcha-status ${type || ''}`;
+      }
+      if (type === 'error') showToast(msg, 'error');
+    };
+
+    if (!name || !phone || !message) {
+      setStatus('Please fill all inquiry fields.', 'error');
+      return;
+    }
+    if (!captchaAnswer) {
+      setStatus('Please enter the security CAPTCHA code.', 'error');
+      return;
+    }
+
+    if (window.location.protocol.startsWith('http') && state.captchaToken) {
+      if (submitBtn) { submitBtn.disabled = true; submitBtn.textContent = 'Verifying...'; }
+      try {
+        const res = await fetch('/api/inquiry/verify', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            name,
+            phone,
+            message,
+            website,
+            captchaToken: state.captchaToken,
+            captchaAnswer
+          })
+        });
+        const data = await res.json().catch(() => ({}));
+        if (res.ok && data.success && data.whatsappUrl) {
+          setStatus('Verified! Opening WhatsApp...', 'success');
+          window.open(data.whatsappUrl, '_blank', 'noopener,noreferrer');
+          form.reset();
+          await loadInquiryCaptcha();
+        } else {
+          setStatus(data.error || 'CAPTCHA verification failed.', 'error');
+          const cInp = document.getElementById('nq_captcha_input');
+          if (cInp) { cInp.value = ''; cInp.focus(); }
+          await loadInquiryCaptcha();
+        }
+      } catch (_) {
+        setStatus('Could not verify CAPTCHA. Please try again.', 'error');
+      } finally {
+        if (submitBtn) { submitBtn.disabled = false; submitBtn.textContent = 'Ask on WhatsApp'; }
+      }
+      return;
+    }
+
+    // Offline file:// fallback verification
+    if (website) return;
+    if (captchaAnswer.toUpperCase() !== (state.offlineCaptchaCode || '').toUpperCase()) {
+      setStatus('Incorrect CAPTCHA code. Please try again.', 'error');
+      drawOfflineCaptcha();
+      return;
+    }
     const text = `Hi MinimalKicks, I am looking for a sneaker:\n\nName: ${name}\nPhone: ${phone}\nRequest: ${message}`;
-    window.open(`https://wa.me/${state.whatsappNumber}?text=${encodeURIComponent(text)}`, '_blank');
+    window.open(`https://wa.me/${state.whatsappNumber}?text=${encodeURIComponent(text)}`, '_blank', 'noopener,noreferrer');
     form.reset();
+    drawOfflineCaptcha();
   });
 }
 
@@ -2091,147 +2301,13 @@ document.addEventListener('DOMContentLoaded', () => {
 });
 
 /* =========================================================
-   SECRET ADMIN PORTAL ACCESS (HIDDEN FROM REGULAR VISITORS)
-   - Trigger 1: Tap / Click 3 times on "MinimalKicks" logo
-   - Trigger 2: Keyboard shortcut: Ctrl + Shift + A or Alt + A
-   - Trigger 3: URL hash: #admin
-   - Trigger 4: Console command: admin()
+   OWNER PORTAL INITIALIZATION
+   Activated exclusively when the server's private portal
+   route sets a one-time, short-lived portal signal cookie.
    ========================================================= */
-function initSecretAdminTriggers() {
-  const brandLogo = document.getElementById('secretAdminTrigger');
-  const footerBrand = document.querySelector('.site-footer h3');
-
-  function setupAdminTriggerOnElement(el) {
-    if (!el) return;
-    let tapCount = 0;
-    let tapResetTimer = null;
-    let lastTouchEndTime = 0;
-    let longPressTimer = null;
-    let touchMoved = false;
-
-    function triggerAdmin() {
-      tapCount = 0;
-      clearTimeout(tapResetTimer);
-      clearTimeout(longPressTimer);
-
-      // Close mobile drawer if open
-      const mobileMenu = document.getElementById('mobile-menu');
-      if (mobileMenu) mobileMenu.classList.remove('open');
-
-      // Double haptic vibration buzz on phone
-      if (navigator.vibrate) {
-        try { navigator.vibrate([60, 40, 60]); } catch (_) {}
-      }
-
-      openAdminLoginModal();
-    }
-
-    function pulseElement() {
-      el.style.transition = 'transform 0.12s ease';
-      el.style.transform = 'scale(0.92)';
-      setTimeout(() => {
-        el.style.transform = 'scale(1)';
-      }, 120);
-      if (navigator.vibrate) {
-        try { navigator.vibrate(30); } catch (_) {}
-      }
-    }
-
-    // 1. Mobile Long-Press (Hold for 1.2s to open admin directly)
-    el.addEventListener('touchstart', (e) => {
-      touchMoved = false;
-      longPressTimer = setTimeout(() => {
-        if (!touchMoved) {
-          triggerAdmin();
-        }
-      }, 1200);
-    }, { passive: true });
-
-    el.addEventListener('touchmove', () => {
-      touchMoved = true;
-      clearTimeout(longPressTimer);
-    }, { passive: true });
-
-    el.addEventListener('touchend', (e) => {
-      clearTimeout(longPressTimer);
-      if (touchMoved) return; // User was scrolling
-
-      // ALWAYS prevent default so it never jumps, reloads, or scrolls down
-      if (e.cancelable) e.preventDefault();
-      lastTouchEndTime = Date.now();
-
-      tapCount++;
-      clearTimeout(tapResetTimer);
-      pulseElement();
-
-      if (tapCount >= 3) {
-        triggerAdmin();
-        return;
-      }
-
-      // Reset tap count after 1.8 seconds of inactivity
-      tapResetTimer = setTimeout(() => {
-        tapCount = 0;
-      }, 1800);
-    }, { passive: false });
-
-    // 2. Desktop Clicks / Fallback Click
-    el.addEventListener('click', (e) => {
-      // ALWAYS prevent default so page never scrolls down
-      if (e.cancelable) e.preventDefault();
-
-      // Ignore synthetic click generated right after touchend
-      const now = Date.now();
-      if (now - lastTouchEndTime < 600) {
-        return;
-      }
-
-      tapCount++;
-      clearTimeout(tapResetTimer);
-      pulseElement();
-
-      if (tapCount >= 3) {
-        triggerAdmin();
-        return;
-      }
-
-      tapResetTimer = setTimeout(() => {
-        tapCount = 0;
-      }, 1800);
-    });
+function initSecureAdminPortalCheck() {
+  if (document.cookie && document.cookie.split(';').some(c => c.trim() === 'mk_portal_open=1')) {
+    document.cookie = 'mk_portal_open=; Path=/; Max-Age=0; SameSite=Strict';
+    setTimeout(openAdminLoginModal, 200);
   }
-
-  setupAdminTriggerOnElement(brandLogo);
-  setupAdminTriggerOnElement(footerBrand);
-
-  // Keyboard shortcut: Ctrl+Shift+A or Alt+A
-  document.addEventListener('keydown', (e) => {
-    if ((e.ctrlKey && e.shiftKey && (e.key === 'A' || e.key === 'a')) ||
-        (e.altKey && (e.key === 'A' || e.key === 'a'))) {
-      e.preventDefault();
-      openAdminLoginModal();
-    }
-  });
-
-  // URL Hash: e.g. #admin on mobile or desktop browser
-  if (window.location.hash === '#admin') {
-    setTimeout(openAdminLoginModal, 350);
-  }
-  window.addEventListener('hashchange', () => {
-    if (window.location.hash === '#admin') {
-      openAdminLoginModal();
-    }
-  });
-
-  // Global console shortcuts for store owner
-  window.admin = openAdminLoginModal;
-  window.openAdmin = openAdminLoginModal;
 }
-
-
-
-window.handleMobileAdminTap = function() {
-  const menu = document.getElementById('mobile-menu');
-  if (menu) menu.classList.remove('open');
-  openAdminLoginModal();
-};

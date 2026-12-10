@@ -3820,3 +3820,102 @@ mix-blend-mode:multiply;
     display: flex !important;
   }
 }
+
+/* =========================================================
+   INQUIRY FORM CAPTCHA & BOT HONEYPOT
+   ========================================================= */
+.inquiry-hp {
+  position: absolute !important;
+  left: -9999px !important;
+  width: 1px !important;
+  height: 1px !important;
+  opacity: 0 !important;
+  pointer-events: none !important;
+}
+
+.inquiry-captcha-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  margin-top: 2px;
+}
+
+.inquiry-captcha-visual {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px;
+  border-radius: 999px;
+  background: rgba(17, 20, 38, 0.88);
+  border: 1px solid rgba(167, 139, 250, 0.28);
+  height: 52px;
+}
+
+.inquiry-captcha-img {
+  width: 150px;
+  height: 44px;
+  border-radius: 999px;
+  object-fit: contain;
+  display: block;
+  user-select: none;
+  -webkit-user-drag: none;
+}
+
+.inquiry-captcha-refresh {
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  border: 1px solid rgba(167, 139, 250, 0.3);
+  background: rgba(167, 139, 250, 0.12);
+  color: #c4b5fd;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: transform 0.2s ease, background 0.2s ease;
+}
+
+.inquiry-captcha-refresh:hover {
+  background: rgba(167, 139, 250, 0.26);
+  transform: rotate(90deg);
+}
+
+.inquiry-captcha-input {
+  flex: 1 1 150px !important;
+  min-width: 135px;
+  text-transform: uppercase;
+  letter-spacing: 0.12em;
+  font-weight: 700;
+}
+
+.inquiry-captcha-status {
+  width: 100%;
+  font-size: 12px;
+  font-weight: 600;
+  min-height: 16px;
+  text-align: right;
+  color: var(--color-text-muted);
+}
+
+.inquiry-captcha-status.error {
+  color: #f87171;
+}
+
+.inquiry-captcha-status.success {
+  color: #34d399;
+}
+
+@media (max-width: 640px) {
+  .inquiry-captcha-row {
+    justify-content: stretch;
+  }
+  .inquiry-captcha-visual {
+    width: 100%;
+    justify-content: space-between;
+  }
+  .inquiry-captcha-status {
+    text-align: left;
+  }
+}
