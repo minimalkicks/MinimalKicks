@@ -19,8 +19,8 @@
     <link href="https://api.fontshare.com/v2/css?f[]=satoshi@300,400,500,700,900&f[]=clash-display@400,500,600,700&display=swap" rel="stylesheet">
 
     <!-- Stylesheet -->
-    <link rel="stylesheet" href="css/style.css?v=2.5">
-    <link rel="canonical" href="https://minimalkicks.netlify.app/">
+    <link rel="stylesheet" href="css/style.css?v=2.6">
+    <link rel="canonical" href="https://minimalkicks.vercel.app/">
 
     <link rel="icon" type="image/x-icon" href="favicon.ico">
     <meta name="theme-color" content="#000000">
@@ -30,18 +30,16 @@
     <meta property="og:type" content="website">
     <meta property="og:title" content="MinimalKicks | Premium Sneakers">
     <meta property="og:description" content="Premium streetwear sneakers with fast WhatsApp ordering across India.">
-    <meta property="og:url" content="https://minimalkicks.netlify.app/">
-    <meta property="og:image" content="https://minimalkicks.netlify.app/preview.jpg">
-
-    <script type="module" src="https://unpkg.com/@google/model-viewer/dist/model-viewer.min.js"></script>
+    <meta property="og:url" content="https://minimalkicks.vercel.app/">
+    <meta property="og:image" content="https://minimalkicks.vercel.app/MINIMAL.PNG">
 
     <script type="application/ld+json">
     {
       "@context":"https://schema.org",
       "@type":"Store",
       "name":"MinimalKicks",
-      "url":"https://minimalkicks.netlify.app/",
-      "logo":"https://minimalkicks.netlify.app/MINIMAL.PNG",
+      "url":"https://minimalkicks.vercel.app/",
+      "logo":"https://minimalkicks.vercel.app/MINIMAL.PNG",
       "telephone":"+91 7779012100",
       "address":{
         "@type":"PostalAddress",
@@ -238,9 +236,24 @@
                     </div>
 
 
-                    <div class="filter-group">
-                        <span style="font-size:11px; font-weight:700; text-transform:uppercase; color:var(--color-text-faint); margin-right:4px;">Sort:</span>
-                        <select class="filter-select" id="sortFilter" onchange="handleSortChange(this.value)">
+                    <div class="filter-group filter-group-selects">
+                        <span style="font-size:11px; font-weight:700; text-transform:uppercase; color:var(--color-text-faint); margin-right:4px;">Size:</span>
+                        <select class="filter-select" id="sizeFilter" aria-label="Filter by UK Size" onchange="filterBySize(this.value)">
+                            <option value="all">All Sizes</option>
+                            <option value="UK 3">UK 3</option>
+                            <option value="UK 4">UK 4</option>
+                            <option value="UK 5">UK 5</option>
+                            <option value="UK 6">UK 6</option>
+                            <option value="UK 7">UK 7</option>
+                            <option value="UK 8">UK 8</option>
+                            <option value="UK 9">UK 9</option>
+                            <option value="UK 10">UK 10</option>
+                            <option value="UK 11">UK 11</option>
+                        </select>
+
+                        <span style="font-size:11px; font-weight:700; text-transform:uppercase; color:var(--color-text-faint); margin:0 4px 0 6px;">Sort:</span>
+                        <select class="filter-select" id="sortFilter" aria-label="Sort Sneakers" onchange="handleSortChange(this.value)">
+                            <option value="trending">Trending First</option>
                             <option value="newest">Latest Drops</option>
                             <option value="price-low">Price: Low to High</option>
                             <option value="price-high">Price: High to Low</option>
@@ -248,15 +261,15 @@
                     </div>
                 </div>
 
-                <div style="display:flex; justify-content:space-between; align-items:center; padding:0 4px; margin-bottom:18px;">
-                    <span id="resultsCountText" style="font-size:12px; font-weight:700; color:var(--color-text-muted); text-transform:uppercase; letter-spacing:0.05em;">Showing All Sneakers</span>
-                    <button id="clearFiltersBtn" onclick="resetAllFilters()" style="display:none; font-size:11px; color:#ef4444; font-weight:700; cursor:pointer; background:none; border:none;">Clear Filters ✕</button>
+                <div class="results-bar" id="resultsBar">
+                    <span id="resultsCountText" class="results-count-text">Showing Top 10 Trending Sneakers</span>
+                    <button id="clearFiltersBtn" class="clear-filters-btn" onclick="resetAllFilters()" style="display:none;" type="button">Clear Filters ✕</button>
                 </div>
             </div>
         </section>
 
         <!-- Products Grid -->
-        <section class="section" id="drops" style="padding-top: 0;">
+        <section class="section drops-section" id="drops">
             <div class="container">
                 <div class="product-grid" id="productGrid">
                     <div class="loading-state">
@@ -264,6 +277,7 @@
                         <p>Loading collection...</p>
                     </div>
                 </div>
+                <div id="collectionPagination" class="collection-pagination"></div>
             </div>
         </section>
 
@@ -708,10 +722,14 @@
                             <option value="Lifestyle">Lifestyle</option>
                         </select>
                     </div>
-                    <div class="form-group form-group-check">
+                    <div class="form-group form-group-check" style="display:flex; flex-direction:column; gap:8px; justify-content:center;">
                         <label class="checkbox-label">
                             <input type="checkbox" id="girlsCollection" onchange="togglePresetSizes(this.checked)">
                             Girls / Women Collection (UK 3–7)
+                        </label>
+                        <label class="checkbox-label">
+                            <input type="checkbox" id="productTrending">
+                            🔥 Feature in First 10 Trending Picks
                         </label>
                     </div>
                 </div>
@@ -814,8 +832,8 @@
     </div>
 
     <!-- Scripts (Catalog Fallback for offline file:// + APIs + Main App) -->
-    <script src="data/catalog-fallback.js?v=2.5"></script>
-    <script src="js/products.js?v=2.5"></script>
-    <script src="js/app.js?v=2.5"></script>
+    <script src="data/catalog-fallback.js?v=2.6"></script>
+    <script src="js/products.js?v=2.6"></script>
+    <script src="js/app.js?v=2.6"></script>
 </body>
 </html>

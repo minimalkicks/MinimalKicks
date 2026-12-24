@@ -3919,3 +3919,269 @@ mix-blend-mode:multiply;
     text-align: left;
   }
 }
+
+/* =========================================================
+   COLLECTION SPACING, CLEAR FILTERS BAR & PAGINATION
+   ========================================================= */
+.section#brands {
+  margin-top: 0 !important;
+  padding: clamp(2.2rem, 4.5vw, 3.6rem) 0 12px 0 !important;
+}
+
+.brand-chip.active,
+.brand-chip.active:hover {
+  background: var(--color-primary) !important;
+  border-color: var(--color-primary) !important;
+  color: #0a0a0f !important;
+  font-weight: 800 !important;
+  box-shadow: 0 8px 22px rgba(167, 139, 250, 0.34) !important;
+  transform: translateY(-2px);
+}
+
+.section#drops,
+.drops-section {
+  margin-top: 0 !important;
+  padding: 6px 0 clamp(2.5rem, 5vw, 4rem) 0 !important;
+  position: relative !important;
+  z-index: 1 !important;
+}
+
+.section#drops .product-grid,
+.drops-section .product-grid {
+  padding-bottom: 24px !important;
+}
+
+.results-bar {
+  display: flex !important;
+  align-items: center !important;
+  justify-content: space-between !important;
+  flex-wrap: wrap !important;
+  gap: 10px 14px !important;
+  padding: 8px 4px 12px 4px !important;
+  margin: 4px 0 12px 0 !important;
+  position: relative !important;
+  z-index: 5 !important;
+}
+
+.results-count-text {
+  font-size: 12px !important;
+  font-weight: 700 !important;
+  color: var(--color-text-muted) !important;
+  text-transform: uppercase !important;
+  letter-spacing: 0.05em !important;
+  line-height: 1.45 !important;
+}
+
+.clear-filters-btn {
+  display: inline-flex !important;
+  align-items: center !important;
+  gap: 6px !important;
+  padding: 6px 14px !important;
+  border-radius: 9999px !important;
+  font-size: 11.5px !important;
+  font-weight: 700 !important;
+  color: #fca5a5 !important;
+  background: rgba(239, 68, 68, 0.14) !important;
+  border: 1px solid rgba(239, 68, 68, 0.42) !important;
+  cursor: pointer !important;
+  transition: all 0.2s ease !important;
+  flex-shrink: 0 !important;
+  line-height: 1.2 !important;
+}
+
+.clear-filters-btn:hover {
+  background: #ef4444 !important;
+  color: #ffffff !important;
+  border-color: #ef4444 !important;
+}
+
+[data-theme="light"] .clear-filters-btn {
+  color: #b91c1c !important;
+  background: rgba(239, 68, 68, 0.1) !important;
+  border-color: rgba(220, 38, 38, 0.35) !important;
+}
+
+[data-theme="light"] .clear-filters-btn:hover {
+  color: #ffffff !important;
+  background: #dc2626 !important;
+}
+
+/* Filter dropdown row alignment */
+.filter-group-selects {
+  display: flex !important;
+  align-items: center !important;
+  flex-wrap: wrap !important;
+  gap: 6px 8px !important;
+}
+
+/* Card top trending pill beside Brand tag (never covers shoe photo) */
+.card-top-left-tags {
+  display: inline-flex !important;
+  align-items: center !important;
+  gap: 6px !important;
+  flex-wrap: wrap !important;
+}
+
+.card-trending-pill {
+  display: inline-flex !important;
+  align-items: center !important;
+  gap: 4px !important;
+  padding: 2px 8px !important;
+  border-radius: 9999px !important;
+  font-size: 9.5px !important;
+  font-weight: 800 !important;
+  text-transform: uppercase !important;
+  letter-spacing: 0.04em !important;
+  color: #fdba74 !important;
+  background: rgba(249, 115, 22, 0.14) !important;
+  border: 1px solid rgba(249, 115, 22, 0.38) !important;
+}
+
+[data-theme="light"] .card-trending-pill {
+  color: #c2410c !important;
+  background: rgba(249, 115, 22, 0.12) !important;
+}
+
+/* Collection Pagination / Visit More Sneakers */
+.collection-pagination {
+  display: flex !important;
+  justify-content: center !important;
+  padding: 12px 0 8px 0 !important;
+}
+
+.pagination-inner {
+  width: min(560px, 100%) !important;
+  background: var(--color-surface) !important;
+  border: 1px solid rgba(167, 139, 250, 0.25) !important;
+  border-radius: 22px !important;
+  padding: 18px 20px !important;
+  display: flex !important;
+  flex-direction: column !important;
+  align-items: center !important;
+  gap: 14px !important;
+  box-shadow: 0 12px 34px rgba(0, 0, 0, 0.35) !important;
+}
+
+.pagination-meta {
+  width: 100% !important;
+  display: flex !important;
+  flex-direction: column !important;
+  align-items: center !important;
+  gap: 8px !important;
+  font-size: 12.5px !important;
+  color: var(--color-text-muted) !important;
+}
+
+.pagination-meta strong {
+  color: var(--color-text) !important;
+}
+
+.pagination-progress-track {
+  width: 100% !important;
+  max-width: 280px !important;
+  height: 5px !important;
+  border-radius: 9999px !important;
+  background: rgba(255, 255, 255, 0.08) !important;
+  overflow: hidden !important;
+}
+
+[data-theme="light"] .pagination-progress-track {
+  background: rgba(15, 23, 42, 0.1) !important;
+}
+
+.pagination-progress-fill {
+  height: 100% !important;
+  border-radius: 9999px !important;
+  background: linear-gradient(90deg, var(--color-primary), #6ee7b7) !important;
+  transition: width 0.35s cubic-bezier(0.16, 1, 0.3, 1) !important;
+}
+
+.pagination-actions {
+  display: flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  flex-wrap: wrap !important;
+  gap: 10px !important;
+  width: 100% !important;
+}
+
+.btn-show-more {
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  gap: 8px !important;
+  padding: 12px 24px !important;
+  border-radius: 9999px !important;
+  border: none !important;
+  background: var(--color-primary) !important;
+  color: #0a0a0f !important;
+  font-size: 13.5px !important;
+  font-weight: 800 !important;
+  cursor: pointer !important;
+  box-shadow: 0 8px 24px rgba(167, 139, 250, 0.35) !important;
+  transition: transform 0.2s ease, box-shadow 0.2s ease, background 0.2s ease !important;
+}
+
+.btn-show-more:hover {
+  transform: translateY(-2px) !important;
+  background: var(--color-primary-hover) !important;
+  box-shadow: 0 12px 30px rgba(167, 139, 250, 0.45) !important;
+}
+
+.btn-view-all {
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  gap: 6px !important;
+  padding: 11px 18px !important;
+  border-radius: 9999px !important;
+  border: 1px solid var(--color-border) !important;
+  background: var(--color-surface-2) !important;
+  color: var(--color-text) !important;
+  font-size: 12.5px !important;
+  font-weight: 700 !important;
+  cursor: pointer !important;
+  transition: all 0.2s ease !important;
+}
+
+.btn-view-all:hover {
+  border-color: var(--color-primary) !important;
+  color: var(--color-primary) !important;
+  transform: translateY(-1px) !important;
+}
+
+@media (max-width: 900px) {
+  .section {
+    margin-top: 0 !important;
+    padding: clamp(2.2rem, 5vw, 3.2rem) 0 !important;
+  }
+
+  .section#brands {
+    padding-bottom: 10px !important;
+  }
+
+  .section#drops,
+  .drops-section {
+    padding-top: 4px !important;
+    padding-bottom: 2.2rem !important;
+  }
+
+  .filter-bar {
+    padding: 12px 14px !important;
+    margin: 12px 0 10px 0 !important;
+  }
+
+  .results-bar {
+    margin: 2px 0 10px 0 !important;
+  }
+}
+
+@media (max-width: 640px) {
+  .pagination-actions {
+    flex-direction: column !important;
+  }
+  .btn-show-more,
+  .btn-view-all {
+    width: 100% !important;
+  }
+}

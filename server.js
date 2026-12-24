@@ -248,6 +248,25 @@ function requireAdminAuth(req, res) {
 // SECURITY: SPOOF-RESISTANT IP & RATE LIMITER
 // ==========================================
 function getClientIp(req) {
+  if (IS_VERCEL) {
+    // On Vercel Edge, only trust platform-overwritten IP headers (never trust spoofable cf-connecting-ip)
+    const vercelReal = req.headers['x-real-ip'];
+    if (vercelReal && typeof vercelReal === 'string') return vercelReal.trim();
+
+    const vercelFwd = req.headers['x-vercel-forwarded-for'];
+    if (vercelFwd && typeof vercelFwd === 'string') {
+      const parts = vercelFwd.split(',').map(s => s.trim()).filter(Boolean);
+      if (parts.length > 0) return parts[parts.length - 1];
+    }
+
+    const xff = req.headers['x-forwarded-for'];
+    if (xff && typeof xff === 'string') {
+      const parts = xff.split(',').map(s => s.trim()).filter(Boolean);
+      if (parts.length > 0) return parts[parts.length - 1];
+    }
+    return req.socket?.remoteAddress || 'unknown';
+  }
+
   const cfIp = req.headers['cf-connecting-ip'] || req.headers['true-client-ip'];
   if (cfIp && typeof cfIp === 'string') return cfIp.trim();
 
@@ -257,7 +276,7 @@ function getClientIp(req) {
     // Use rightmost proxy-appended IP (harder for client to spoof than leftmost)
     if (parts.length > 0) return parts[parts.length - 1];
   }
-  return req.socket.remoteAddress || 'unknown';
+  return req.socket?.remoteAddress || 'unknown';
 }
 
 const loginAttempts = new Map();
@@ -829,7 +848,11 @@ function sanitizeProductPayload(payload, sku, existing = null) {
   const rawImages = Array.isArray(payload.images) ? payload.images : (Array.isArray(existing?.images) ? existing.images : []);
   const savedImages = rawImages.slice(0, 10).map((img, i) => sanitizeImagePathOrSave(img, sku, i)).filter(Boolean);
 
-  return {
+  const trending = payload.trending !== undefined ? Boolean(payload.trending) : Boolean(existing?.trending);
+  const rankNum = Number(payload.trendingRank ?? existing?.trendingRank);
+  const trendingRank = trending && Number.isFinite(rankNum) && rankNum >= 1 && rankNum <= 999 ? Math.round(rankNum) : undefined;
+
+  const doc = {
     id: sku,
     name,
     brand,
@@ -837,16 +860,25 @@ function sanitizeProductPayload(payload, sku, existing = null) {
     price,
     description,
     girls_collection: girls,
+    trending,
     sizes,
     images: savedImages,
     image_style: 'product-visual',
     inStock: payload.inStock !== undefined ? Boolean(payload.inStock) : (existing ? existing.inStock !== false : true),
     createdAt: existing?.createdAt || (typeof payload.createdAt === 'string' && !Number.isNaN(Date.parse(payload.createdAt)) ? payload.createdAt : new Date().toISOString())
   };
+  if (trendingRank !== undefined) doc.trendingRank = trendingRank;
+  return doc;
 }
 
 function parseJsonBody(req, maxBytes = 16 * 1024) {
   return new Promise((resolve, reject) => {
+    const ct = String(req.headers['content-type'] || '').toLowerCase();
+    if (ct && !ct.includes('application/json')) {
+      reject(new Error('Unsupported Content-Type: application/json required'));
+      return;
+    }
+
     let settled = false;
     let totalBytes = 0;
     const chunks = [];
@@ -871,8 +903,15 @@ function parseJsonBody(req, maxBytes = 16 * 1024) {
       if (settled) return;
       try {
         const body = Buffer.concat(chunks).toString('utf8');
+        if (!body) {
+          settled = true;
+          resolve({});
+          return;
+        }
+        // Strip prototype-pollution keys at all nesting depths
+        const parsed = JSON.parse(body, (key, value) => (FORBIDDEN_KEYS.has(key) ? undefined : value));
         settled = true;
-        resolve(body ? JSON.parse(body) : {});
+        resolve(parsed);
       } catch (_) {
         fail(new Error('Invalid JSON payload'));
       }
@@ -883,44 +922,87 @@ function parseJsonBody(req, maxBytes = 16 * 1024) {
 }
 
 // ==========================================
-// SECURITY: HTTP HEADERS & STRICT CORS
+// SECURITY: HTTP HEADERS, HOST GUARD & STRICT CORS
 // ==========================================
+function isValidHostHeader(req) {
+  const host = req.headers.host;
+  if (!host) return true;
+  return typeof host === 'string' && /^[a-z0-9.-]{1,253}(:\d{1,5})?$/i.test(host.trim());
+}
+
 function isSameOrigin(req) {
   const origin = req.headers.origin;
   if (!origin) return true;
   try {
     const o = new URL(origin);
-    const reqHost = (req.headers.host || '').toLowerCase();
-    return o.host.toLowerCase() === reqHost;
+    const reqHost = (req.headers.host || '').trim().toLowerCase();
+    return Boolean(reqHost) && o.host.toLowerCase() === reqHost;
   } catch (_) {
     return false;
   }
 }
 
-function applySecurityHeaders(req, res) {
+function isTrustedMutationSource(req) {
+  const secFetchSite = String(req.headers['sec-fetch-site'] || '').toLowerCase();
+  if (secFetchSite === 'cross-site') return false;
+
+  if (req.headers.origin) {
+    return isSameOrigin(req);
+  }
+  const referer = req.headers.referer;
+  if (referer && req.headers.host) {
+    try {
+      return new URL(referer).host.toLowerCase() === req.headers.host.trim().toLowerCase();
+    } catch (_) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function timingSafePathMatch(actual, expected) {
+  const aHash = crypto.createHash('sha256').update(String(actual || '')).digest();
+  const bHash = crypto.createHash('sha256').update(String(expected || '')).digest();
+  return crypto.timingSafeEqual(aHash, bHash);
+}
+
+function applySecurityHeaders(req, res, pathname = '/') {
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('X-Frame-Options', 'DENY');
   res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
-  res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
-  res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
+  res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=(), payment=()');
+  res.setHeader('X-Permitted-Cross-Domain-Policies', 'none');
+  res.setHeader('Cross-Origin-Opener-Policy', 'same-origin');
+  res.setHeader('Origin-Agent-Cluster', '?1');
+  res.setHeader('X-DNS-Prefetch-Control', 'off');
   res.setHeader('X-XSS-Protection', '0');
 
-  if (req.headers['x-forwarded-proto'] === 'https') {
+  const isPublicImage = pathname === '/MINIMAL.PNG' || pathname.startsWith('/uploads/');
+  res.setHeader('Cross-Origin-Resource-Policy', isPublicImage ? 'cross-origin' : 'same-origin');
+
+  const portalNorm = ADMIN_PORTAL_PATH.startsWith('/') ? ADMIN_PORTAL_PATH : `/${ADMIN_PORTAL_PATH}`;
+  if (pathname.startsWith('/api/') || timingSafePathMatch(pathname, portalNorm) || timingSafePathMatch(pathname, `${portalNorm}/`)) {
+    res.setHeader('X-Robots-Tag', 'noindex, nofollow');
+  }
+
+  const isHttps = req.headers['x-forwarded-proto'] === 'https';
+  if (isHttps) {
     res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
   }
 
   res.setHeader(
     'Content-Security-Policy',
     "default-src 'self'; " +
-    "script-src 'self' 'unsafe-inline' https://unpkg.com; " +
+    "script-src 'self' 'unsafe-inline'; " +
     "style-src 'self' 'unsafe-inline' https://cdnjs.cloudflare.com https://fonts.googleapis.com https://api.fontshare.com https://cdn.fontshare.com; " +
     "font-src 'self' data: https://cdnjs.cloudflare.com https://fonts.gstatic.com https://api.fontshare.com https://cdn.fontshare.com; " +
     "img-src 'self' data: blob: https: http:; " +
-    "connect-src 'self' https://unpkg.com; " +
+    "connect-src 'self'; " +
     "object-src 'none'; " +
     "base-uri 'self'; " +
     "form-action 'self' https://wa.me https://api.whatsapp.com; " +
-    "frame-ancestors 'none'"
+    "frame-ancestors 'none'" +
+    (isHttps ? '; upgrade-insecure-requests' : '')
   );
 
   // Strict same-origin CORS (never wildcard '*' on API/Admin routes)
@@ -933,7 +1015,38 @@ function applySecurityHeaders(req, res) {
 }
 
 const server = http.createServer(async (req, res) => {
-  applySecurityHeaders(req, res);
+  let pathname = '/';
+  try {
+    const parsedUrl = new URL(req.url || '/', 'http://localhost');
+    pathname = decodeURIComponent(parsedUrl.pathname);
+  } catch (_) {
+    applySecurityHeaders(req, res, '/');
+    res.writeHead(400, { 'Content-Type': 'text/plain' });
+    res.end('400 Bad Request');
+    return;
+  }
+
+  applySecurityHeaders(req, res, pathname);
+
+  // Reject malformed Host headers (Host header injection / CRLF guard)
+  if (!isValidHostHeader(req)) {
+    res.writeHead(400, { 'Content-Type': 'text/plain', 'Connection': 'close' });
+    res.end('400 Bad Request');
+    return;
+  }
+
+  // Block framework subrequest bypass probes & null-byte / backslash path smuggling
+  if (req.headers['x-middleware-subrequest'] || pathname.includes('\0') || pathname.includes('\\')) {
+    res.writeHead(403, { 'Content-Type': 'text/plain', 'Connection': 'close' });
+    res.end('403 Forbidden');
+    return;
+  }
+
+  if (req.method === 'TRACE' || req.method === 'TRACK' || req.method === 'CONNECT') {
+    res.writeHead(405, { 'Content-Type': 'text/plain' });
+    res.end('405 Method Not Allowed');
+    return;
+  }
 
   if (req.method === 'OPTIONS') {
     if (!isSameOrigin(req)) {
@@ -946,13 +1059,10 @@ const server = http.createServer(async (req, res) => {
     return;
   }
 
-  let pathname = '/';
-  try {
-    const parsedUrl = new URL(req.url || '/', 'http://localhost');
-    pathname = decodeURIComponent(parsedUrl.pathname);
-  } catch (_) {
-    res.writeHead(400, { 'Content-Type': 'text/plain' });
-    res.end('400 Bad Request');
+  // Block cross-site POST / PUT / DELETE requests (CSRF & cross-origin abuse mitigation)
+  if ((req.method === 'POST' || req.method === 'PUT' || req.method === 'DELETE') && !isTrustedMutationSource(req)) {
+    res.writeHead(403, { 'Content-Type': 'application/json', 'Connection': 'close' });
+    res.end(JSON.stringify({ error: 'Forbidden: Cross-origin state-changing requests are blocked.' }));
     return;
   }
 
@@ -960,7 +1070,7 @@ const server = http.createServer(async (req, res) => {
 
   // Secret Owner Portal Route (never linked on public page or exposed in frontend JS)
   const portalNorm = ADMIN_PORTAL_PATH.startsWith('/') ? ADMIN_PORTAL_PATH : `/${ADMIN_PORTAL_PATH}`;
-  if ((pathname === portalNorm || pathname === `${portalNorm}/`) && req.method === 'GET') {
+  if ((timingSafePathMatch(pathname, portalNorm) || timingSafePathMatch(pathname, `${portalNorm}/`)) && req.method === 'GET') {
     const secureFlag = req.headers['x-forwarded-proto'] === 'https' ? '; Secure' : '';
     res.writeHead(302, {
       'Location': '/',
@@ -1428,6 +1538,12 @@ const server = http.createServer(async (req, res) => {
     writeJson(BRANDS_FILE, brands);
     res.writeHead(200, { 'Content-Type': 'application/json' });
     res.end(JSON.stringify(brands));
+    return;
+  }
+
+  if (pathname.startsWith('/api/')) {
+    res.writeHead(404, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+    res.end(JSON.stringify({ error: 'API endpoint not found' }));
     return;
   }
 

@@ -54,7 +54,11 @@ const state = {
   activeBrand: 'all',
   activeGender: 'all',
   activePriceRange: 'all',
-  sortBy: 'newest',
+  activeSize: 'all',
+  sortBy: 'trending',
+  visibleCount: 10,
+  pageSize: 10,
+  loadStep: 12,
   searchQuery: '',
   selectedSizes: {},        // { [productId]: 'UK 8' }
   activeCardImageIdx: {},   // { [productId]: 0 }
@@ -206,6 +210,7 @@ function renderBrandChips() {
 
 function filterBrand(brand) {
   state.activeBrand = brand.toLowerCase();
+  state.visibleCount = state.pageSize;
   applyFiltersAndRender();
   renderBrandChips();
 }
@@ -322,31 +327,49 @@ function initSearchAndFilterListeners() {
   if (searchInput) {
     searchInput.addEventListener('input', e => {
       state.searchQuery = e.target.value.trim().toLowerCase();
+      state.visibleCount = state.pageSize;
       applyFiltersAndRender();
     });
   }
 }
 
-function filterByGender(gender) {
+function filterByGender(gender, skipRender = false) {
   state.activeGender = gender.toLowerCase();
   ['all', 'men', 'women'].forEach(g => {
     const btn = document.getElementById(`gender-${g}`);
     if (btn) btn.classList.toggle('active', g === state.activeGender);
   });
-  applyFiltersAndRender();
+  if (!skipRender) {
+    state.visibleCount = state.pageSize;
+    applyFiltersAndRender();
+  }
 }
 
-function filterByPrice(range) {
+function filterByPrice(range, skipRender = false) {
   state.activePriceRange = range;
   ['all', 'under2500', '2500-3500', 'above3500'].forEach(r => {
     const btn = document.getElementById(`price-${r}`);
     if (btn) btn.classList.toggle('active', r === state.activePriceRange);
   });
-  applyFiltersAndRender();
+  if (!skipRender) {
+    state.visibleCount = state.pageSize;
+    applyFiltersAndRender();
+  }
+}
+
+function filterBySize(size, skipRender = false) {
+  state.activeSize = size || 'all';
+  const sizeSel = document.getElementById('sizeFilter');
+  if (sizeSel) sizeSel.value = state.activeSize;
+  if (!skipRender) {
+    state.visibleCount = state.pageSize;
+    applyFiltersAndRender();
+  }
 }
 
 function handleSortChange(val) {
-  state.sortBy = val;
+  state.sortBy = val || 'trending';
+  state.visibleCount = state.pageSize;
   applyFiltersAndRender();
 }
 
@@ -354,17 +377,20 @@ function resetAllFilters() {
   state.activeBrand = 'all';
   state.activeGender = 'all';
   state.activePriceRange = 'all';
-  state.sortBy = 'newest';
+  state.activeSize = 'all';
+  state.sortBy = 'trending';
   state.searchQuery = '';
+  state.visibleCount = state.pageSize;
 
   const sInp = document.getElementById('searchInput');
   if (sInp) sInp.value = '';
 
   const sortSel = document.getElementById('sortFilter');
-  if (sortSel) sortSel.value = 'newest';
+  if (sortSel) sortSel.value = 'trending';
 
-  filterByGender('all');
-  filterByPrice('all');
+  filterByGender('all', true);
+  filterByPrice('all', true);
+  filterBySize('all', true);
   renderBrandChips();
   applyFiltersAndRender();
 }
@@ -436,7 +462,17 @@ function applyFiltersAndRender() {
     if (state.activePriceRange === '2500-3500' && (p < 2500 || p > 3500)) return false;
     if (state.activePriceRange === 'above3500' && p <= 3500) return false;
 
-    // 4. Search query
+    // 4. UK Size filter
+    if (state.activeSize !== 'all') {
+      const isG = shoe.girls_collection === true || shoe.girls_collection === 1 || shoe.girls_collection === '1';
+      const shoeSizes = Array.isArray(shoe.sizes) && shoe.sizes.length > 0
+        ? shoe.sizes
+        : (isG ? ['UK 3', 'UK 4', 'UK 5', 'UK 6', 'UK 7'] : ['UK 7', 'UK 8', 'UK 9', 'UK 10', 'UK 11']);
+      const targetSz = state.activeSize.toUpperCase();
+      if (!shoeSizes.some(s => String(s).trim().toUpperCase() === targetSz)) return false;
+    }
+
+    // 5. Search query
     if (state.searchQuery) {
       const hay = `${shoe.name || shoe.title || ''} ${shoe.brand || ''} ${shoe.description || ''}`.toLowerCase();
       if (!hay.includes(state.searchQuery)) return false;
@@ -450,8 +486,21 @@ function applyFiltersAndRender() {
     list.sort((a, b) => (Number(a.price) || 0) - (Number(b.price) || 0));
   } else if (state.sortBy === 'price-high') {
     list.sort((a, b) => (Number(b.price) || 0) - (Number(a.price) || 0));
-  } else {
+  } else if (state.sortBy === 'newest') {
     list.sort((a, b) => new Date(b.createdAt || 0) - new Date(a.createdAt || 0));
+  } else {
+    // Default 'trending': Featured Trending articles appear in the first 10 slots, then newest drops
+    list.sort((a, b) => {
+      const aT = a.trending ? 1 : 0;
+      const bT = b.trending ? 1 : 0;
+      if (bT !== aT) return bT - aT;
+      if (aT && bT) {
+        const aRank = Number(a.trendingRank) || 999;
+        const bRank = Number(b.trendingRank) || 999;
+        if (aRank !== bRank) return aRank - bRank;
+      }
+      return new Date(b.createdAt || 0) - new Date(a.createdAt || 0);
+    });
   }
 
   state.filteredProducts = list;
@@ -468,18 +517,30 @@ function updateResultsHeader() {
   if (!countEl) return;
 
   const total = state.filteredProducts.length;
-  let label = `Showing ${total} Sneaker${total === 1 ? '' : 's'}`;
+  const shown = Math.min(state.visibleCount, total);
+  let label = total > shown
+    ? `Showing ${shown} of ${total} Sneakers`
+    : `Showing ${total} Sneaker${total === 1 ? '' : 's'}`;
 
-  const filtersActive = state.activeBrand !== 'all' || state.activeGender !== 'all' || state.activePriceRange !== 'all' || state.searchQuery;
+  const filtersActive = state.activeBrand !== 'all' || state.activeGender !== 'all' || state.activePriceRange !== 'all' || state.activeSize !== 'all' || Boolean(state.searchQuery) || state.sortBy !== 'trending';
 
   if (clearBtn) {
-    clearBtn.style.display = filtersActive ? 'inline-block' : 'none';
+    clearBtn.style.display = filtersActive ? 'inline-flex' : 'none';
+  }
+  if (!filtersActive && total > 0 && state.sortBy === 'trending') {
+    const trendingShowing = state.filteredProducts.slice(0, shown).filter(p => p.trending).length;
+    if (trendingShowing > 0) {
+      label += ` • Trending Picks First`;
+    }
   }
   if (state.activeBrand !== 'all') {
     label += ` • Brand: ${state.activeBrand.toUpperCase()}`;
   }
   if (state.activeGender !== 'all') {
     label += ` • ${state.activeGender === 'women' ? "Women's" : "Men's"}`;
+  }
+  if (state.activeSize !== 'all') {
+    label += ` • ${state.activeSize}`;
   }
   if (state.activePriceRange !== 'all') {
     label += ` • ${state.activePriceRange === 'under2500' ? '< ₹2,500' : state.activePriceRange === '2500-3500' ? '₹2,500–₹3,500' : '> ₹3,500'}`;
@@ -515,15 +576,28 @@ function updateSearchDropdown() {
         </div>
       `;
       item.addEventListener('click', () => {
-        const cardEl = document.querySelector(`[data-shoe-id="${shoe.id}"]`);
+        searchResults.style.display = 'none';
+        searchInput.value = '';
+        state.searchQuery = '';
+        applyFiltersAndRender();
+
+        let idx = state.filteredProducts.findIndex(p => p.id === shoe.id);
+        if (idx === -1) {
+          resetAllFilters();
+          idx = state.filteredProducts.findIndex(p => p.id === shoe.id);
+        }
+        if (idx >= state.visibleCount) {
+          state.visibleCount = idx + 1;
+          renderProductGrid();
+        }
+
+        const cardEl = document.querySelector(`[data-shoe-id="${CSS.escape(shoe.id)}"]`);
         if (cardEl) {
           cardEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
           cardEl.style.outline = '2px solid var(--color-primary)';
           cardEl.style.boxShadow = '0 0 35px rgba(167, 139, 250, 0.45)';
           setTimeout(() => { cardEl.style.outline = ''; cardEl.style.boxShadow = ''; }, 2500);
         }
-        searchResults.style.display = 'none';
-        searchInput.value = '';
         searchInput.blur();
       });
       searchResults.appendChild(item);
@@ -676,6 +750,7 @@ function renderProductGrid() {
           : `<a class="btn btn-whatsapp" href="https://wa.me/${state.whatsappNumber}?text=Hi%20MinimalKicks%2C%20what%20sneakers%20are%20in%20stock%3F" target="_blank" rel="noopener">Chat on WhatsApp</a>`}
       </div>
     `;
+    renderCollectionPagination();
     return;
   }
 
@@ -687,10 +762,14 @@ function renderProductGrid() {
         <button class="btn btn-secondary" onclick="resetAllFilters()">Show All Sneakers</button>
       </div>
     `;
+    renderCollectionPagination();
     return;
   }
 
-  grid.innerHTML = state.filteredProducts.map(shoe => buildProductCard(shoe)).join('');
+  const visibleItems = state.filteredProducts.slice(0, state.visibleCount);
+  grid.innerHTML = visibleItems.map((shoe, idx) => buildProductCard(shoe, idx)).join('');
+  updateResultsHeader();
+  renderCollectionPagination();
 
   initRevealObserver();
 
@@ -703,7 +782,70 @@ function renderProductGrid() {
   });
 }
 
-function buildProductCard(shoe) {
+function renderCollectionPagination() {
+  const wrap = document.getElementById('collectionPagination');
+  if (!wrap) return;
+
+  const total = state.filteredProducts.length;
+  if (total === 0 || (total <= state.pageSize && state.visibleCount <= state.pageSize)) {
+    wrap.innerHTML = '';
+    wrap.style.display = 'none';
+    return;
+  }
+
+  const shown = Math.min(state.visibleCount, total);
+  const remaining = Math.max(0, total - shown);
+  const nextStep = Math.min(state.loadStep, remaining);
+  const pct = Math.min(100, Math.round((shown / total) * 100));
+
+  wrap.style.display = 'flex';
+  wrap.innerHTML = `
+    <div class="pagination-inner">
+      <div class="pagination-meta">
+        <span>Showing <strong>${shown}</strong> of <strong>${total}</strong> sneakers</span>
+        <div class="pagination-progress-track" aria-hidden="true">
+          <div class="pagination-progress-fill" style="width:${pct}%"></div>
+        </div>
+      </div>
+      <div class="pagination-actions">
+        ${remaining > 0 ? `
+          <button type="button" class="btn-show-more" onclick="showMoreSneakers()">
+            <span>Visit More Sneakers (+${nextStep})</span>
+            <i class="fa-solid fa-arrow-down"></i>
+          </button>
+          ${remaining > state.loadStep ? `
+            <button type="button" class="btn-view-all" onclick="showAllSneakers()">
+              Explore All (${total})
+            </button>
+          ` : ''}
+        ` : (total > state.pageSize ? `
+          <button type="button" class="btn-view-all" onclick="showLessSneakers()">
+            <i class="fa-solid fa-arrow-up"></i> Back to Top 10 Trending
+          </button>
+        ` : '')}
+      </div>
+    </div>
+  `;
+}
+
+function showMoreSneakers() {
+  state.visibleCount = Math.min(state.filteredProducts.length, state.visibleCount + state.loadStep);
+  renderProductGrid();
+}
+
+function showAllSneakers() {
+  state.visibleCount = state.filteredProducts.length;
+  renderProductGrid();
+}
+
+function showLessSneakers() {
+  state.visibleCount = state.pageSize;
+  renderProductGrid();
+  const sec = document.getElementById('brands');
+  if (sec) sec.scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+
+function buildProductCard(shoe, cardIndex = 0) {
   const images = Array.isArray(shoe.images) && shoe.images.length > 0 ? shoe.images : ['MINIMAL.PNG'];
   const totalImgs = images.length;
   const currentIdx = (state.activeCardImageIdx[shoe.id] || 0) % totalImgs;
@@ -722,10 +864,10 @@ function buildProductCard(shoe) {
   const safeIdAttr = escAttr(shoe.id);
   const safeIdJs = escJsStr(shoe.id);
 
-  // Multi-photo slider items
+  // Multi-photo slider items (eagerly load top 4 cards only for snappy mobile performance)
   const sliderItemsHtml = images.map((img, i) => `
     <div class="card-slider-item">
-      <img src="${safeImgUrl(img)}" alt="${escAttr(name)} Angle ${i + 1}" loading="${i === 0 ? 'eager' : 'lazy'}" decoding="async" onload="detectAndMatchImageBg(this)">
+      <img src="${safeImgUrl(img)}" alt="${escAttr(name)} Angle ${i + 1}" loading="${i === 0 && cardIndex < 4 ? 'eager' : 'lazy'}" decoding="async" onload="detectAndMatchImageBg(this)">
     </div>
   `).join('');
 
@@ -771,9 +913,12 @@ function buildProductCard(shoe) {
         </div>
       ` : ''}
 
-      <!-- Top tags: Brand & Stock -->
+      <!-- Top tags: Brand, Trending & Stock -->
       <div class="card-top-tags">
-        <span class="card-brand-tag">${escHtml(brand)}</span>
+        <div class="card-top-left-tags">
+          <span class="card-brand-tag">${escHtml(brand)}</span>
+          ${shoe.trending ? '<span class="card-trending-pill"><i class="fa-solid fa-fire"></i> Trending</span>' : ''}
+        </div>
         <span class="card-stock-tag"><span style="display:inline-block; width:6px; height:6px; border-radius:50%; background:#10b981;"></span> In Stock</span>
       </div>
 
@@ -1440,6 +1585,9 @@ function openEditProductModal(e, shoeId) {
   const girlsCheck = document.getElementById('girlsCollection');
   if (girlsCheck) girlsCheck.checked = !!(shoe.girls_collection);
 
+  const trendingCheck = document.getElementById('productTrending');
+  if (trendingCheck) trendingCheck.checked = !!(shoe.trending);
+
   const catSelect = document.getElementById('productCategory');
   if (catSelect && shoe.category) catSelect.value = shoe.category;
 
@@ -1473,6 +1621,8 @@ function clearProductForm() {
   });
   const girlsCheck = document.getElementById('girlsCollection');
   if (girlsCheck) girlsCheck.checked = false;
+  const trendingCheck = document.getElementById('productTrending');
+  if (trendingCheck) trendingCheck.checked = false;
 }
 
 function renderModalSizeChips() {
@@ -1668,6 +1818,7 @@ async function handleSaveProduct() {
   const category = (document.getElementById('productCategory')?.value || 'Sneakers').trim();
   const description = (document.getElementById('productDescription')?.value || '').trim();
   const isGirls = document.getElementById('girlsCollection')?.checked || false;
+  const isTrending = document.getElementById('productTrending')?.checked || false;
 
   if (!name || !brand || !price) {
     showToast('Name, brand, and price are required.', 'error');
@@ -1678,16 +1829,17 @@ async function handleSaveProduct() {
     ? [...state.stagedSizes]
     : (isGirls ? ['UK 3', 'UK 4', 'UK 5', 'UK 6', 'UK 7'] : ['UK 7', 'UK 8', 'UK 9', 'UK 10', 'UK 11']);
 
+  const existingShoe = state.editingProductId ? state.allProducts.find(p => p.id === state.editingProductId) : null;
   const productData = {
     name, brand, price, mrp, category, description,
     girls_collection: isGirls ? 1 : 0,
+    trending: isTrending,
+    trendingRank: isTrending ? (existingShoe?.trendingRank || 5) : undefined,
     sizes,
     images: state.stagedUploadImages,
     image_style: 'product-visual',
     inStock: true,
-    createdAt: state.editingProductId
-      ? (state.allProducts.find(p => p.id === state.editingProductId)?.createdAt || new Date().toISOString())
-      : new Date().toISOString()
+    createdAt: existingShoe?.createdAt || new Date().toISOString()
   };
 
   const saveBtn = document.getElementById('saveProductBtn');
@@ -2256,7 +2408,7 @@ function initRevealObserver() {
         obs.unobserve(entry.target);
       }
     });
-  }, { threshold: 0.08 });
+  }, { rootMargin: '120px 0px', threshold: 0.01 });
   items.forEach(item => obs.observe(item));
 }
 
