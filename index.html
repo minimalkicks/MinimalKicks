@@ -19,7 +19,7 @@
     <link href="https://api.fontshare.com/v2/css?f[]=satoshi@300,400,500,700,900&f[]=clash-display@400,500,600,700&display=swap" rel="stylesheet">
 
     <!-- Stylesheet -->
-    <link rel="stylesheet" href="css/style.css?v=2.7">
+    <link rel="stylesheet" href="css/style.css?v=2.8">
     <link rel="canonical" href="https://minimalkicks.vercel.app/">
 
     <link rel="icon" type="image/x-icon" href="favicon.ico">
@@ -66,6 +66,9 @@
                 </button>
                 <button class="admin-btn" onclick="openBrandsModal()">
                     <i class="fa-solid fa-tags"></i> Manage Brands
+                </button>
+                <button class="admin-btn" id="adminVisitorsBtn" onclick="openAnalyticsModal()" title="View Store Visitor Stats">
+                    <i class="fa-solid fa-chart-line"></i> Visitors <span id="adminVisitorsTodayBadge" class="admin-vis-badge" style="display:none;">0</span>
                 </button>
                 <button class="admin-btn" onclick="openSettingsModal()">
                     <i class="fa-solid fa-gear"></i> Store Settings
@@ -831,9 +834,26 @@
         </div>
     </div>
 
+    <!-- Visitor Analytics Modal (Admin Only) -->
+    <div id="analyticsModal" class="modal-overlay hidden" style="display:none;" onclick="if(event.target===this)closeAnalyticsModal()">
+        <div class="modal-box analytics-modal-box">
+            <button class="modal-close-btn" onclick="closeAnalyticsModal()" aria-label="Close">&times;</button>
+            <div style="display:flex; align-items:center; justify-content:space-between; gap:10px; padding-right:34px; margin-bottom:6px; flex-wrap:wrap;">
+                <h3 class="modal-title" style="margin:0;"><i class="fa-solid fa-chart-line" style="color:var(--color-primary); margin-right:8px;"></i>Store Visitor Analytics</h3>
+                <button type="button" class="btn btn-secondary btn-sm" onclick="refreshAnalyticsModal()" id="refreshAnalyticsBtn">
+                    <i class="fa-solid fa-rotate"></i> Refresh
+                </button>
+            </div>
+            <p class="modal-subtitle">Real-time human traffic overview (bots &amp; link preview crawlers automatically filtered out).</p>
+            <div id="analyticsBody">
+                <p style="font-size:13px; color:var(--color-text-muted); text-align:center; padding:24px 0;">Loading visitor analytics...</p>
+            </div>
+        </div>
+    </div>
+
     <!-- Scripts (Catalog Fallback for offline file:// + APIs + Main App) -->
-    <script src="data/catalog-fallback.js?v=2.6"></script>
-    <script src="js/products.js?v=2.6"></script>
-    <script src="js/app.js?v=2.6"></script>
+    <script src="data/catalog-fallback.js?v=2.8"></script>
+    <script src="js/products.js?v=2.8"></script>
+    <script src="js/app.js?v=2.8"></script>
 </body>
 </html>

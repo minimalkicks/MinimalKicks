@@ -22,6 +22,7 @@ const UPLOADS_DIR = IS_VERCEL ? path.join(os.tmpdir(), 'minimalkicks-uploads') :
 const PRODUCTS_FILE = path.join(DATA_DIR, 'products.json');
 const SETTINGS_FILE = path.join(DATA_DIR, 'settings.json');
 const BRANDS_FILE = path.join(DATA_DIR, 'brands.json');
+const ANALYTICS_FILE = path.join(DATA_DIR, 'analytics.json');
 
 // Secret portal route (customizable via ADMIN_PORTAL_PATH env var; never linked in HTML/JS)
 const ADMIN_PORTAL_PATH = (process.env.ADMIN_PORTAL_PATH || '/mk-vault').trim();
@@ -709,6 +710,154 @@ function syncToUpstash(products) {
     req.write(payload);
     req.end();
   } catch (_) {}
+}
+
+// ==========================================
+// PRIVACY-SAFE VISITOR ANALYTICS ENGINE
+// ==========================================
+function getIstDateKey(offsetDays = 0) {
+  const istMs = Date.now() + (5.5 * 60 * 60 * 1000) - (offsetDays * 24 * 60 * 60 * 1000);
+  return new Date(istMs).toISOString().slice(0, 10);
+}
+
+function defaultAnalyticsData() {
+  return {
+    totalVisits: 0,
+    totalPageViews: 0,
+    devices: { mobile: 0, desktop: 0 },
+    sources: { instagram: 0, whatsapp: 0, facebook: 0, google: 0, direct: 0, other: 0 },
+    daily: {}
+  };
+}
+
+function parseCookieHeader(cookieHeader) {
+  const out = {};
+  if (!cookieHeader || typeof cookieHeader !== 'string') return out;
+  cookieHeader.split(';').forEach(part => {
+    const eqIdx = part.indexOf('=');
+    if (eqIdx > 0) {
+      const k = part.slice(0, eqIdx).trim();
+      const v = part.slice(eqIdx + 1).trim();
+      out[k] = v;
+    }
+  });
+  return out;
+}
+
+function isLikelyBotUserAgent(ua) {
+  if (!ua || typeof ua !== 'string' || !ua.trim()) return true;
+  return /bot|crawl|spider|slurp|headless|lighthouse|pingdom|uptime|facebookexternalhit|whatsapp|telegrambot|discordbot|slackbot|twitterbot|vercel-favicon|curl|wget|python|go-http-client|^node$/i.test(ua);
+}
+
+function classifyVisitorSource(referrer, ua) {
+  const uaLow = String(ua || '').toLowerCase();
+  const refLow = String(referrer || '').toLowerCase();
+  if (uaLow.includes('instagram') || refLow.includes('instagram.com') || refLow.includes('ig.me')) return 'instagram';
+  if (uaLow.includes('whatsapp') || refLow.includes('whatsapp.com') || refLow.includes('wa.me')) return 'whatsapp';
+  if (uaLow.includes('fban') || uaLow.includes('fbav') || refLow.includes('facebook.com') || refLow.includes('fb.com')) return 'facebook';
+  if (refLow.includes('google.')) return 'google';
+  if (!refLow) return 'direct';
+  try {
+    const refHost = new URL(refLow).hostname;
+    if (refHost && (refHost.includes('minimalkicks') || refHost === 'localhost')) return 'direct';
+  } catch (_) {}
+  return 'other';
+}
+
+function readAnalyticsData() {
+  const raw = readJson(ANALYTICS_FILE, null);
+  const base = defaultAnalyticsData();
+  if (!raw || typeof raw !== 'object') return base;
+  return {
+    totalVisits: Number(raw.totalVisits) || 0,
+    totalPageViews: Number(raw.totalPageViews) || 0,
+    devices: {
+      mobile: Number(raw.devices?.mobile) || 0,
+      desktop: Number(raw.devices?.desktop) || 0
+    },
+    sources: {
+      instagram: Number(raw.sources?.instagram) || 0,
+      whatsapp: Number(raw.sources?.whatsapp) || 0,
+      facebook: Number(raw.sources?.facebook) || 0,
+      google: Number(raw.sources?.google) || 0,
+      direct: Number(raw.sources?.direct) || 0,
+      other: Number(raw.sources?.other) || 0
+    },
+    daily: raw.daily && typeof raw.daily === 'object' ? raw.daily : {}
+  };
+}
+
+function writeAnalyticsData(data) {
+  try {
+    const keys = Object.keys(data.daily || {}).sort();
+    if (keys.length > 45) {
+      keys.slice(0, keys.length - 45).forEach(k => delete data.daily[k]);
+    }
+    writeJson(ANALYTICS_FILE, data);
+    syncAnalyticsToUpstash(data);
+  } catch (_) {}
+}
+
+function syncAnalyticsToUpstash(data) {
+  const { url, token } = getUpstashConfig();
+  if (!url || !token) return;
+  try {
+    const endpoint = new URL(`/set/mk_analytics`, url);
+    const payload = JSON.stringify(data);
+    const req = https.request(endpoint, {
+      method: 'POST',
+      headers: {
+        'Authorization': `Bearer ${token}`,
+        'Content-Type': 'application/json',
+        'Content-Length': Buffer.byteLength(payload)
+      }
+    }, () => {});
+    req.on('error', () => {});
+    req.write(payload);
+    req.end();
+  } catch (_) {}
+}
+
+async function loadAnalyticsFromUpstash() {
+  const { url, token } = getUpstashConfig();
+  if (!url || !token) return null;
+  return new Promise((resolve) => {
+    try {
+      const endpoint = new URL(`/get/mk_analytics`, url);
+      const req = https.request(endpoint, {
+        method: 'GET',
+        headers: { 'Authorization': `Bearer ${token}` }
+      }, res => {
+        let body = '';
+        res.on('data', c => body += c);
+        res.on('end', () => {
+          try {
+            const parsed = JSON.parse(body);
+            if (parsed && parsed.result) {
+              const obj = typeof parsed.result === 'string' ? JSON.parse(parsed.result) : parsed.result;
+              if (obj && typeof obj === 'object') return resolve(obj);
+            }
+            resolve(null);
+          } catch (_) { resolve(null); }
+        });
+      });
+      req.on('error', () => resolve(null));
+      req.end();
+    } catch (_) { resolve(null); }
+  });
+}
+
+let _analyticsRestoredOnce = false;
+async function ensureAnalyticsInitialized() {
+  if (_analyticsRestoredOnce) return;
+  _analyticsRestoredOnce = true;
+  const upstashData = await loadAnalyticsFromUpstash();
+  if (upstashData && typeof upstashData.totalVisits === 'number') {
+    const local = readAnalyticsData();
+    if (upstashData.totalVisits >= local.totalVisits) {
+      writeJson(ANALYTICS_FILE, upstashData);
+    }
+  }
 }
 
 async function loadFromUpstash() {
@@ -1538,6 +1687,126 @@ const server = http.createServer(async (req, res) => {
     writeJson(BRANDS_FILE, brands);
     res.writeHead(200, { 'Content-Type': 'application/json' });
     res.end(JSON.stringify(brands));
+    return;
+  }
+
+  // POST /api/visit (PUBLIC BOT-FILTERED VISITOR COUNTER)
+  if (pathname === '/api/visit' && req.method === 'POST') {
+    if (!checkActionLimit(`visit:${clientIp}`, 30, 60 * 1000)) {
+      res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+      res.end(JSON.stringify({ tracked: false, reason: 'rate_limit' }));
+      return;
+    }
+
+    const ua = String(req.headers['user-agent'] || '');
+    if (isLikelyBotUserAgent(ua)) {
+      res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+      res.end(JSON.stringify({ tracked: false, reason: 'bot' }));
+      return;
+    }
+
+    let payload = {};
+    try {
+      payload = await parseJsonBody(req, 2048);
+    } catch (_) {
+      res.writeHead(400, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ error: 'Invalid visit payload' }));
+      return;
+    }
+
+    await ensureAnalyticsInitialized();
+    const todayKey = getIstDateKey(0);
+    const cookies = parseCookieHeader(req.headers.cookie);
+    const isNewDailyVisit = cookies.mk_dv !== todayKey;
+
+    const data = readAnalyticsData();
+    if (!data.daily[todayKey] || typeof data.daily[todayKey] !== 'object') {
+      data.daily[todayKey] = { visits: 0, pageViews: 0 };
+    }
+
+    data.totalPageViews += 1;
+    data.daily[todayKey].pageViews = (Number(data.daily[todayKey].pageViews) || 0) + 1;
+
+    if (isNewDailyVisit) {
+      data.totalVisits += 1;
+      data.daily[todayKey].visits = (Number(data.daily[todayKey].visits) || 0) + 1;
+
+      const isMobile = /android|iphone|ipad|ipod|mobile|blackberry|iemobile/i.test(ua) || payload?.device === 'mobile';
+      if (isMobile) data.devices.mobile += 1;
+      else data.devices.desktop += 1;
+
+      const src = classifyVisitorSource(payload?.referrer, ua);
+      data.sources[src] = (Number(data.sources[src]) || 0) + 1;
+    }
+
+    writeAnalyticsData(data);
+
+    const headers = {
+      'Content-Type': 'application/json',
+      'Cache-Control': 'no-store'
+    };
+    if (isNewDailyVisit) {
+      const secureFlag = req.headers['x-forwarded-proto'] === 'https' ? '; Secure' : '';
+      headers['Set-Cookie'] = `mk_dv=${todayKey}; Path=/; HttpOnly; SameSite=Lax; Max-Age=86400${secureFlag}`;
+    }
+
+    res.writeHead(200, headers);
+    res.end(JSON.stringify({ tracked: true, isNewDailyVisit }));
+    return;
+  }
+
+  // GET /api/admin/analytics (AUTHENTICATED ADMIN ONLY)
+  if (pathname === '/api/admin/analytics' && req.method === 'GET') {
+    if (!requireAdminAuth(req, res)) return;
+    await ensureAnalyticsInitialized();
+    const data = readAnalyticsData();
+    const todayKey = getIstDateKey(0);
+    const yesterdayKey = getIstDateKey(1);
+
+    const getDay = (k) => ({
+      visits: Number(data.daily?.[k]?.visits) || 0,
+      pageViews: Number(data.daily?.[k]?.pageViews) || 0
+    });
+
+    let last7Visits = 0;
+    let last7Views = 0;
+    const dailyHistory = [];
+    for (let i = 6; i >= 0; i--) {
+      const k = getIstDateKey(i);
+      const dayStats = getDay(k);
+      last7Visits += dayStats.visits;
+      last7Views += dayStats.pageViews;
+      dailyHistory.push({ date: k, visits: dayStats.visits, pageViews: dayStats.pageViews });
+    }
+
+    let last30Visits = 0;
+    let last30Views = 0;
+    for (let i = 29; i >= 0; i--) {
+      const dayStats = getDay(getIstDateKey(i));
+      last30Visits += dayStats.visits;
+      last30Views += dayStats.pageViews;
+    }
+
+    const upstashCfg = getUpstashConfig();
+    const storageMode = (upstashCfg.url && upstashCfg.token)
+      ? 'upstash-persistent'
+      : (IS_VERCEL ? 'vercel-ephemeral-tmp' : 'local-disk');
+
+    res.writeHead(200, {
+      'Content-Type': 'application/json',
+      'Cache-Control': 'no-store'
+    });
+    res.end(JSON.stringify({
+      today: getDay(todayKey),
+      yesterday: getDay(yesterdayKey),
+      last7Days: { visits: last7Visits, pageViews: last7Views },
+      last30Days: { visits: last30Visits, pageViews: last30Views },
+      allTime: { visits: data.totalVisits, pageViews: data.totalPageViews },
+      devices: data.devices,
+      sources: data.sources,
+      dailyHistory,
+      storageMode
+    }));
     return;
   }
 

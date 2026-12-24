@@ -127,6 +127,9 @@ document.addEventListener('DOMContentLoaded', async () => {
   updateOrderBagUI();
   initSecureAdminPortalCheck();
   initLiveAutoSync();
+  if (!state.isAdmin) {
+    recordStoreVisit();
+  }
 });
 
 /* =========================================================
@@ -282,34 +285,50 @@ function initLiveAutoSync() {
     } catch (_) {} finally { isChecking = false; }
   };
 
-  // 1. Real-Time Server-Sent Events (SSE): Instantly updates in <100ms on all devices globally
+  // 1. Real-Time Server-Sent Events (SSE): Active on persistent servers; cleanly disables reconnect loop on serverless
   if (typeof EventSource !== 'undefined') {
     try {
+      let lastOpenAt = Date.now();
+      let rapidDrops = 0;
       const eventSource = new EventSource('/api/events');
+      eventSource.onopen = () => {
+        lastOpenAt = Date.now();
+      };
       eventSource.onmessage = (e) => {
         try {
           const data = JSON.parse(e.data);
           if (data && data.type === 'catalog_updated') {
+            rapidDrops = 0;
             checkSync();
           }
         } catch (_) {}
       };
       eventSource.onerror = () => {
-        // EventSource automatically reconnects; fallback polling runs in parallel
+        if (Date.now() - lastOpenAt < 4000) {
+          rapidDrops++;
+          if (rapidDrops >= 2) {
+            // Serverless platform closed SSE stream cleanly; rely on gentle active-tab polling
+            eventSource.close();
+          }
+        }
       };
     } catch (_) {}
   }
 
-  // 2. High-Frequency Polling fallback
+  // 2. Active-tab polling fallback (gentle on Vercel quota; pauses completely when tab is hidden)
+  const isLocalHost = window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1';
+  const activeIntervalMs = isLocalHost ? 8000 : 45000;
+
   const startPolling = () => {
     if (poll) clearInterval(poll);
-    poll = setInterval(checkSync, 5000);
+    if (!document.hidden) {
+      poll = setInterval(checkSync, activeIntervalMs);
+    }
   };
 
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) {
-      if (poll) clearInterval(poll);
-      poll = setInterval(checkSync, 15000);
+      if (poll) { clearInterval(poll); poll = null; }
     } else {
       checkSync();
       startPolling();
@@ -1402,6 +1421,7 @@ document.addEventListener('keydown', e => {
     closeAddProductModal();
     closeBrandsModal();
     closeSettingsModal();
+    closeAnalyticsModal();
     closeAdminLoginModal();
   }
 });
@@ -1425,6 +1445,13 @@ function updateAdminUI() {
   if (statsEl) {
     const totalCount = (state.allProducts || []).length;
     statsEl.textContent = `MinimalKicks Store Manager • ${totalCount} Sneaker${totalCount === 1 ? '' : 's'} Active`;
+  }
+
+  if (state.isAdmin) {
+    loadAdminAnalyticsSummary();
+  } else {
+    const vBadge = document.getElementById('adminVisitorsTodayBadge');
+    if (vBadge) vBadge.style.display = 'none';
   }
 
   renderBrandChips();
@@ -1536,6 +1563,7 @@ async function handleAdminLogout(silent = false) {
   sessionStorage.removeItem('mk_admin_unlocked');
   localStorage.removeItem('mk_admin_unlocked');
   localStorage.removeItem('mk_admin_pin');
+  closeAnalyticsModal();
   updateAdminUI();
   renderProductGrid();
   if (!silent) {
@@ -2035,6 +2063,185 @@ function closeSettingsModal() {
   if (m) {
     m.classList.add('hidden');
     m.style.display = 'none';
+  }
+}
+
+/* =========================================================
+   PRIVACY-SAFE VISITOR TRACKING & ADMIN ANALYTICS MODAL
+   ========================================================= */
+async function recordStoreVisit() {
+  if (!window.location.protocol.startsWith('http')) return;
+  try {
+    await fetch('/api/visit', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        referrer: document.referrer || '',
+        device: window.innerWidth <= 900 ? 'mobile' : 'desktop'
+      })
+    });
+  } catch (_) {}
+}
+
+async function fetchAdminAnalyticsData() {
+  const token = window.getAdminToken();
+  if (!token || !window.location.protocol.startsWith('http')) return null;
+  const res = await fetch('/api/admin/analytics', {
+    headers: { 'Authorization': `Bearer ${token}` },
+    cache: 'no-store'
+  });
+  if (!res.ok) return null;
+  return await res.json();
+}
+
+async function loadAdminAnalyticsSummary() {
+  try {
+    const stats = await fetchAdminAnalyticsData();
+    const badge = document.getElementById('adminVisitorsTodayBadge');
+    if (badge && stats && stats.today) {
+      badge.textContent = `${stats.today.visits} today`;
+      badge.style.display = 'inline-flex';
+    }
+  } catch (_) {}
+}
+
+async function openAnalyticsModal() {
+  const m = document.getElementById('analyticsModal');
+  if (!m) return;
+  m.classList.remove('hidden');
+  m.style.display = 'flex';
+  await refreshAnalyticsModal();
+}
+
+function closeAnalyticsModal() {
+  const m = document.getElementById('analyticsModal');
+  if (m) {
+    m.classList.add('hidden');
+    m.style.display = 'none';
+  }
+}
+
+async function refreshAnalyticsModal() {
+  const body = document.getElementById('analyticsBody');
+  const btn = document.getElementById('refreshAnalyticsBtn');
+  if (!body) return;
+
+  if (btn) { btn.disabled = true; btn.innerHTML = '<i class="fa-solid fa-rotate fa-spin"></i> Loading...'; }
+
+  try {
+    const stats = await fetchAdminAnalyticsData();
+    if (!stats) {
+      body.innerHTML = `<p style="font-size:13px; color:#f87171; text-align:center; padding:20px 0;">Unable to load analytics. Ensure your Admin session is active.</p>`;
+      return;
+    }
+
+    const totalDev = Math.max(1, (stats.devices?.mobile || 0) + (stats.devices?.desktop || 0));
+    const mobPct = Math.round(((stats.devices?.mobile || 0) / totalDev) * 100);
+    const deskPct = Math.round(((stats.devices?.desktop || 0) / totalDev) * 100);
+
+    const sourceLabels = [
+      { key: 'instagram', label: 'Instagram', icon: 'fa-brands fa-instagram' },
+      { key: 'whatsapp', label: 'WhatsApp', icon: 'fa-brands fa-whatsapp' },
+      { key: 'google', label: 'Google Search', icon: 'fa-brands fa-google' },
+      { key: 'facebook', label: 'Facebook', icon: 'fa-brands fa-facebook' },
+      { key: 'direct', label: 'Direct Link', icon: 'fa-solid fa-link' },
+      { key: 'other', label: 'Other Sites', icon: 'fa-solid fa-globe' }
+    ];
+
+    const sourcesHtml = sourceLabels.map(s => {
+      const val = Number(stats.sources?.[s.key] || 0);
+      return `
+        <div class="analytics-source-chip">
+          <span><i class="${s.icon}"></i> ${escHtml(s.label)}</span>
+          <strong>${val.toLocaleString('en-IN')}</strong>
+        </div>
+      `;
+    }).join('');
+
+    const maxDayVisits = Math.max(1, ...(stats.dailyHistory || []).map(d => Number(d.visits) || 0));
+    const dailyHtml = (stats.dailyHistory || []).map(d => {
+      const pct = Math.max(4, Math.round(((Number(d.visits) || 0) / maxDayVisits) * 100));
+      const shortDate = String(d.date || '').slice(5); // MM-DD
+      return `
+        <div class="analytics-bar-row">
+          <span class="analytics-bar-date">${escHtml(shortDate)}</span>
+          <div class="analytics-bar-track">
+            <div class="analytics-bar-fill" style="width:${Number(d.visits) > 0 ? pct : 0}%"></div>
+          </div>
+          <span class="analytics-bar-val">${Number(d.visits || 0)} <small>(${Number(d.pageViews || 0)} views)</small></span>
+        </div>
+      `;
+    }).join('');
+
+    const badge = document.getElementById('adminVisitorsTodayBadge');
+    if (badge) {
+      badge.textContent = `${stats.today.visits} today`;
+      badge.style.display = 'inline-flex';
+    }
+
+    const ephemeralNotice = stats.storageMode === 'vercel-ephemeral-tmp'
+      ? `<div class="analytics-notice">
+           <i class="fa-solid fa-circle-info"></i>
+           <div>
+             <strong>Serverless Storage Note:</strong> On Vercel free hosting without a Redis DB, these live counts persist while your server stays warm and reset after idle sleep or redeploys. For permanent monthly visitor history, enable free <strong>Vercel Web Analytics</strong> in your Vercel Dashboard or connect free Upstash Redis.
+           </div>
+         </div>`
+      : '';
+
+    body.innerHTML = `
+      <div class="analytics-kpi-grid">
+        <div class="analytics-kpi-card">
+          <span class="analytics-kpi-label">Today's Visitors</span>
+          <strong class="analytics-kpi-val">${Number(stats.today?.visits || 0).toLocaleString('en-IN')}</strong>
+          <small class="analytics-kpi-sub">${Number(stats.today?.pageViews || 0).toLocaleString('en-IN')} page views today</small>
+        </div>
+        <div class="analytics-kpi-card">
+          <span class="analytics-kpi-label">Yesterday</span>
+          <strong class="analytics-kpi-val">${Number(stats.yesterday?.visits || 0).toLocaleString('en-IN')}</strong>
+          <small class="analytics-kpi-sub">${Number(stats.yesterday?.pageViews || 0).toLocaleString('en-IN')} page views</small>
+        </div>
+        <div class="analytics-kpi-card">
+          <span class="analytics-kpi-label">Last 7 Days</span>
+          <strong class="analytics-kpi-val">${Number(stats.last7Days?.visits || 0).toLocaleString('en-IN')}</strong>
+          <small class="analytics-kpi-sub">${Number(stats.last7Days?.pageViews || 0).toLocaleString('en-IN')} views</small>
+        </div>
+        <div class="analytics-kpi-card">
+          <span class="analytics-kpi-label">Tracked Total</span>
+          <strong class="analytics-kpi-val">${Number(stats.allTime?.visits || 0).toLocaleString('en-IN')}</strong>
+          <small class="analytics-kpi-sub">${Number(stats.allTime?.pageViews || 0).toLocaleString('en-IN')} total page views</small>
+        </div>
+      </div>
+
+      <div class="analytics-split-grid">
+        <div class="analytics-panel">
+          <h4><i class="fa-solid fa-mobile-screen-button"></i> Devices</h4>
+          <div class="analytics-bar-row">
+            <span class="analytics-bar-date">Mobile</span>
+            <div class="analytics-bar-track"><div class="analytics-bar-fill" style="width:${mobPct}%"></div></div>
+            <span class="analytics-bar-val">${Number(stats.devices?.mobile || 0)} (${mobPct}%)</span>
+          </div>
+          <div class="analytics-bar-row">
+            <span class="analytics-bar-date">Desktop</span>
+            <div class="analytics-bar-track"><div class="analytics-bar-fill" style="width:${deskPct}%"></div></div>
+            <span class="analytics-bar-val">${Number(stats.devices?.desktop || 0)} (${deskPct}%)</span>
+          </div>
+
+          <h4 style="margin-top:16px;"><i class="fa-solid fa-share-nodes"></i> Traffic Sources</h4>
+          <div class="analytics-sources-grid">${sourcesHtml}</div>
+        </div>
+
+        <div class="analytics-panel">
+          <h4><i class="fa-solid fa-calendar-days"></i> Last 7 Days (IST)</h4>
+          ${dailyHtml}
+        </div>
+      </div>
+
+      ${ephemeralNotice}
+    `;
+  } catch (err) {
+    body.innerHTML = `<p style="font-size:13px; color:#f87171; text-align:center; padding:20px 0;">Error loading visitor stats: ${escHtml(err.message)}</p>`;
+  } finally {
+    if (btn) { btn.disabled = false; btn.innerHTML = '<i class="fa-solid fa-rotate"></i> Refresh'; }
   }
 }
 
