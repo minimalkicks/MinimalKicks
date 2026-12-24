@@ -1,0 +1,13 @@
+.git
+.vercel
+.env*
+node_modules
+test.html
+*.bat
+*.log
+render.yaml
+data/.server_secret
+Diwali_Offer_Story_Poster.png
+MinimalKicks_*.png
+MINIMAL_transparent.png
+shoe_icon_clean.png

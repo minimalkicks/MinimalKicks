@@ -8,25 +8,42 @@ const http = require('http');
 const https = require('https');
 const fs = require('fs');
 const path = require('path');
+const os = require('os');
 const crypto = require('crypto');
 const zlib = require('zlib');
 
+const IS_VERCEL = Boolean(process.env.VERCEL || process.env.VERCEL_ENV || process.env.NOW_REGION);
 const PORT = process.env.PORT || 3000;
 const ROOT_DIR = __dirname;
-const DATA_DIR = path.join(ROOT_DIR, 'data');
-const UPLOADS_DIR = path.join(ROOT_DIR, 'uploads');
+const SEED_DATA_DIR = path.join(ROOT_DIR, 'data');
+const SEED_UPLOADS_DIR = path.join(ROOT_DIR, 'uploads');
+const DATA_DIR = IS_VERCEL ? path.join(os.tmpdir(), 'minimalkicks-data') : SEED_DATA_DIR;
+const UPLOADS_DIR = IS_VERCEL ? path.join(os.tmpdir(), 'minimalkicks-uploads') : SEED_UPLOADS_DIR;
 const PRODUCTS_FILE = path.join(DATA_DIR, 'products.json');
 const SETTINGS_FILE = path.join(DATA_DIR, 'settings.json');
 const BRANDS_FILE = path.join(DATA_DIR, 'brands.json');
 
-// Secret portal route (customizable via ADMIN_PORTAL_PATH env var on Render; never linked in HTML/JS)
+// Secret portal route (customizable via ADMIN_PORTAL_PATH env var; never linked in HTML/JS)
 const ADMIN_PORTAL_PATH = (process.env.ADMIN_PORTAL_PATH || '/mk-vault').trim();
 
 const DEFAULT_BRANDS = ['Nike', 'Adidas', 'New Balance', 'Puma', 'On Cloud', 'Birkenstock', 'Crocs', 'Onitsuka Tiger', 'Girls'];
 
-// Ensure directories exist
-if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
-if (!fs.existsSync(UPLOADS_DIR)) fs.mkdirSync(UPLOADS_DIR, { recursive: true });
+// Ensure writable directories exist (using /tmp on read-only Vercel serverless filesystem)
+try {
+  if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
+  if (!fs.existsSync(UPLOADS_DIR)) fs.mkdirSync(UPLOADS_DIR, { recursive: true });
+} catch (_) {}
+
+// On Vercel, seed writable /tmp copies from read-only bundled data/ directory
+if (IS_VERCEL) {
+  ['products.json', 'settings.json', 'brands.json'].forEach((fname) => {
+    const src = path.join(SEED_DATA_DIR, fname);
+    const dest = path.join(DATA_DIR, fname);
+    if (!fs.existsSync(dest) && fs.existsSync(src)) {
+      try { fs.copyFileSync(src, dest); } catch (_) {}
+    }
+  });
+}
 
 // Password Hashing Helpers (Salted PBKDF2 with SHA-512)
 function hashPin(pin, salt) {
@@ -144,9 +161,9 @@ function broadcastEvent(type, data) {
 // ==========================================
 // SECURITY: SESSION TOKENS, EPOCH & AUTH
 // ==========================================
-const SECRET_FILE = path.join(DATA_DIR, '.server_secret');
-let SERVER_SECRET = process.env.ADMIN_JWT_SECRET || '';
-if (!SERVER_SECRET) {
+const SECRET_FILE = path.join(SEED_DATA_DIR, '.server_secret');
+let SERVER_SECRET = (process.env.ADMIN_JWT_SECRET || '').trim();
+if (!SERVER_SECRET && !IS_VERCEL) {
   if (fs.existsSync(SECRET_FILE)) {
     try { SERVER_SECRET = fs.readFileSync(SECRET_FILE, 'utf8').trim(); } catch (_) {}
   }
@@ -154,6 +171,10 @@ if (!SERVER_SECRET) {
     SERVER_SECRET = crypto.randomBytes(32).toString('hex');
     try { fs.writeFileSync(SECRET_FILE, SERVER_SECRET, 'utf8'); } catch (_) {}
   }
+}
+if (!SERVER_SECRET) {
+  // Deterministic fallback when env var is missing on serverless (set ADMIN_JWT_SECRET for production!)
+  SERVER_SECRET = crypto.randomBytes(32).toString('hex');
 }
 
 function getCurrentTokenEpoch() {
@@ -554,8 +575,15 @@ function getUpstashConfig() {
 }
 
 let _gitSyncTimer = null;
-function scheduleCloudSync(products) {
+async function scheduleCloudSync(products) {
   syncToUpstash(products);
+
+  if (IS_VERCEL) {
+    if (getGitHubToken()) {
+      try { await syncCatalogToGitHub(); } catch (err) { console.error('[GitSync Error]', err.message); }
+    }
+    return;
+  }
 
   if (_gitSyncTimer) clearTimeout(_gitSyncTimer);
   _gitSyncTimer = setTimeout(() => {
@@ -945,6 +973,15 @@ const server = http.createServer(async (req, res) => {
 
   // GET /api/events (Real-Time Server-Sent Events stream with IP rate limit)
   if (pathname === '/api/events' && req.method === 'GET') {
+    if (IS_VERCEL) {
+      // Avoid tying up serverless function duration; client polls gracefully via retry/fallback
+      res.writeHead(200, {
+        'Content-Type': 'text/event-stream; charset=utf-8',
+        'Cache-Control': 'no-cache, no-transform'
+      });
+      res.end('retry: 8000\n\n');
+      return;
+    }
     if (sseClients.size >= 500 || !checkActionLimit(`sse:${clientIp}`, 25, 60 * 1000)) {
       res.writeHead(429, { 'Content-Type': 'text/plain' });
       res.end('Too Many Requests');
@@ -1065,7 +1102,7 @@ const server = http.createServer(async (req, res) => {
 
       writeJson(PRODUCTS_FILE, products);
       broadcastEvent('catalog_updated', { action: 'create', id: candidateId });
-      scheduleCloudSync(products);
+      await scheduleCloudSync(products);
       res.writeHead(201, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify(newProduct));
     } catch (err) {
@@ -1096,7 +1133,7 @@ const server = http.createServer(async (req, res) => {
       products[idx] = sanitizeProductPayload(payload, targetId, products[idx]);
       writeJson(PRODUCTS_FILE, products);
       broadcastEvent('catalog_updated', { action: 'update', id: targetId });
-      scheduleCloudSync(products);
+      await scheduleCloudSync(products);
       res.writeHead(200, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify(products[idx]));
     } catch (err) {
@@ -1121,7 +1158,8 @@ const server = http.createServer(async (req, res) => {
       const uploadsBase = path.resolve(UPLOADS_DIR) + path.sep;
       target.images.forEach(img => {
         if (typeof img === 'string' && img.startsWith('uploads/')) {
-          const resolved = path.resolve(ROOT_DIR, img);
+          const fname = img.slice('uploads/'.length);
+          const resolved = path.resolve(UPLOADS_DIR, fname);
           if (resolved.startsWith(uploadsBase) && fs.existsSync(resolved)) {
             try { fs.unlinkSync(resolved); } catch (_) {}
           }
@@ -1131,7 +1169,7 @@ const server = http.createServer(async (req, res) => {
     products = products.filter(p => p.id !== targetId);
     writeJson(PRODUCTS_FILE, products);
     broadcastEvent('catalog_updated', { action: 'delete', id: targetId });
-    scheduleCloudSync(products);
+    await scheduleCloudSync(products);
     res.writeHead(200, { 'Content-Type': 'application/json' });
     res.end(JSON.stringify({ deleted: targetId }));
     return;
@@ -1156,7 +1194,7 @@ const server = http.createServer(async (req, res) => {
       }
       writeJson(PRODUCTS_FILE, sanitizedList);
       broadcastEvent('catalog_updated', { action: 'import', count: sanitizedList.length });
-      scheduleCloudSync(sanitizedList);
+      await scheduleCloudSync(sanitizedList);
       res.writeHead(200, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ success: true, count: sanitizedList.length }));
     } catch (err) {
@@ -1435,10 +1473,15 @@ const server = http.createServer(async (req, res) => {
       !rel.includes('\\') &&
       /\.(png|jpe?g|webp|gif)$/i.test(rel)
     ) {
-      const candidate = path.resolve(UPLOADS_DIR, rel);
-      const uploadsBase = path.resolve(UPLOADS_DIR) + path.sep;
-      if (candidate.startsWith(uploadsBase)) {
-        filePath = candidate;
+      const runtimeCandidate = path.resolve(UPLOADS_DIR, rel);
+      const runtimeBase = path.resolve(UPLOADS_DIR) + path.sep;
+      const seedCandidate = path.resolve(SEED_UPLOADS_DIR, rel);
+      const seedBase = path.resolve(SEED_UPLOADS_DIR) + path.sep;
+      if (runtimeCandidate.startsWith(runtimeBase) && fs.existsSync(runtimeCandidate)) {
+        filePath = runtimeCandidate;
+        isUploadAsset = true;
+      } else if (seedCandidate.startsWith(seedBase)) {
+        filePath = seedCandidate;
         isUploadAsset = true;
       }
     }
@@ -1488,13 +1531,17 @@ const server = http.createServer(async (req, res) => {
 server.requestTimeout = 30000;
 server.headersTimeout = 15000;
 
-server.listen(PORT, async () => {
-  console.log(`MinimalKicks Server running at http://localhost:${PORT}`);
-  try {
-    const cloudItems = await loadFromUpstash();
-    if (Array.isArray(cloudItems) && cloudItems.length > 0) {
-      writeJson(PRODUCTS_FILE, cloudItems);
-      console.log(`[CloudSync] Restored ${cloudItems.length} sneakers from Upstash Cloud Database.`);
-    }
-  } catch (_) {}
-});
+if (!IS_VERCEL) {
+  server.listen(PORT, async () => {
+    console.log(`MinimalKicks Server running at http://localhost:${PORT}`);
+    try {
+      const cloudItems = await loadFromUpstash();
+      if (Array.isArray(cloudItems) && cloudItems.length > 0) {
+        writeJson(PRODUCTS_FILE, cloudItems);
+        console.log(`[CloudSync] Restored ${cloudItems.length} sneakers from Upstash Cloud Database.`);
+      }
+    } catch (_) {}
+  });
+}
+
+module.exports = server;

@@ -1,6 +1,10 @@
 node_modules/
 .env
+.vercel
 data/.server_secret
 *.log
 *.bat
 
+
+.vercel
+.env*
